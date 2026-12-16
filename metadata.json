@@ -1,0 +1,6 @@
+{
+  "name": "VelaStream",
+  "description": "M3U, M3U8, and Xtream Codes IPTV streaming player with Live TV categories, VOD movies, series, and adaptive playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

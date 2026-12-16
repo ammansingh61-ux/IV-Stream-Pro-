@@ -1,0 +1,1000 @@
+import { useMemo, useState, type ChangeEvent } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  ChevronRight,
+  Download,
+  Eye,
+  EyeOff,
+  Film,
+  Folder,
+  ListChecks,
+  Pin,
+  Play,
+  Plus,
+  Search,
+  Settings,
+  Sliders,
+  Trash2,
+  Trophy,
+  Tv,
+  Upload,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  CustomGroup,
+  MediaItem,
+  NavTab,
+  PlaylistModification,
+  PlaylistProfile,
+} from '../types/iptv';
+
+type SettingsSection =
+  | 'overview'
+  | 'general'
+  | 'playback'
+  | 'vod'
+  | 'behavior'
+  | 'custom_groups'
+  | 'groups_custom'
+  | 'unhide_channels'
+  | 'unhide_sports';
+
+interface SettingsViewProps {
+  settings: AppSettings;
+  onUpdateSettings: (next: AppSettings) => void;
+  activePlaylist: PlaylistProfile;
+  items: MediaItem[];
+  modification: PlaylistModification;
+  onUpdateModification: (next: PlaylistModification) => void;
+  onClearWatchHistory: () => void;
+  onRefreshPlaylist: () => void;
+  onExportBackup: () => void;
+  onImportBackup: (jsonText: string) => void;
+  onOpenSourcesModal: () => void;
+  onClose: () => void;
+}
+
+function ToggleRow({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (val: boolean) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-4 px-5 py-4 cursor-pointer hover:bg-white/[0.02] transition-colors">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-white">{label}</p>
+        <p className="mt-0.5 text-xs text-slate-400">{description}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          checked ? 'bg-blue-600' : 'bg-white/15'
+        }`}
+      >
+        <span
+          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+            checked ? 'translate-x-6' : 'translate-x-1'
+          }`}
+        />
+      </button>
+    </label>
+  );
+}
+
+export function SettingsView({
+  settings,
+  onUpdateSettings,
+  activePlaylist,
+  items,
+  modification,
+  onUpdateModification,
+  onClearWatchHistory,
+  onRefreshPlaylist,
+  onExportBackup,
+  onImportBackup,
+  onOpenSourcesModal,
+  onClose,
+}: SettingsViewProps) {
+  const [section, setSection] = useState<SettingsSection>('overview');
+  const [groupFilterQuery, setGroupFilterQuery] = useState('');
+  const [channelPickerQuery, setChannelPickerQuery] = useState('');
+  const [newGroupName, setNewGroupName] = useState('');
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  const orderedCategories = useMemo(() => {
+    const orderIdx = new Map<string, number>();
+    modification.categoryOrder.forEach((id, i) => orderIdx.set(id, i));
+    const pinnedSet = new Set(modification.pinnedCategoryIds);
+
+    return [...activePlaylist.categories].sort((a, b) => {
+      const aPinned = pinnedSet.has(a.id) ? 0 : 1;
+      const bPinned = pinnedSet.has(b.id) ? 0 : 1;
+      if (aPinned !== bPinned) return aPinned - bPinned;
+      const aOrder = orderIdx.get(a.id);
+      const bOrder = orderIdx.get(b.id);
+      if (aOrder !== undefined && bOrder !== undefined) return aOrder - bOrder;
+      if (aOrder !== undefined) return -1;
+      if (bOrder !== undefined) return 1;
+      return a.name.localeCompare(b.name);
+    });
+  }, [activePlaylist.categories, modification.categoryOrder, modification.pinnedCategoryIds]);
+
+  const filteredCategories = useMemo(() => {
+    const q = groupFilterQuery.trim().toLowerCase();
+    if (!q) return orderedCategories;
+    return orderedCategories.filter((c) => c.name.toLowerCase().includes(q));
+  }, [groupFilterQuery, orderedCategories]);
+
+  const hiddenSet = useMemo(
+    () => new Set(modification.hiddenChannelIds),
+    [modification.hiddenChannelIds]
+  );
+
+  const hiddenChannels = useMemo(
+    () => items.filter((i) => hiddenSet.has(i.id) && !i.isSports),
+    [hiddenSet, items]
+  );
+
+  const hiddenSportsItems = useMemo(
+    () => items.filter((i) => hiddenSet.has(i.id) && i.isSports),
+    [hiddenSet, items]
+  );
+
+  const liveChannels = useMemo(
+    () => items.filter((i) => i.type === 'live'),
+    [items]
+  );
+
+  const filteredLiveForGroup = useMemo(() => {
+    const q = channelPickerQuery.trim().toLowerCase();
+    const list = q
+      ? liveChannels.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.categoryName.toLowerCase().includes(q)
+        )
+      : liveChannels;
+    return list.slice(0, 60);
+  }, [channelPickerQuery, liveChannels]);
+
+  const toggleHiddenCategory = (catId: string) => {
+    const exists = modification.hiddenCategoryIds.includes(catId);
+    onUpdateModification({
+      ...modification,
+      hiddenCategoryIds: exists
+        ? modification.hiddenCategoryIds.filter((id) => id !== catId)
+        : [...modification.hiddenCategoryIds, catId],
+    });
+  };
+
+  const togglePinnedCategory = (catId: string) => {
+    const exists = modification.pinnedCategoryIds.includes(catId);
+    onUpdateModification({
+      ...modification,
+      pinnedCategoryIds: exists
+        ? modification.pinnedCategoryIds.filter((id) => id !== catId)
+        : [...modification.pinnedCategoryIds, catId],
+    });
+  };
+
+  const moveCategory = (catId: string, direction: -1 | 1) => {
+    const ids = orderedCategories.map((c) => c.id);
+    const idx = ids.indexOf(catId);
+    const targetIdx = idx + direction;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= ids.length) return;
+    const next = [...ids];
+    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+    onUpdateModification({
+      ...modification,
+      categoryOrder: next,
+    });
+  };
+
+  const unhideChannel = (channelId: string) => {
+    onUpdateModification({
+      ...modification,
+      hiddenChannelIds: modification.hiddenChannelIds.filter((id) => id !== channelId),
+    });
+  };
+
+  const unhideAll = (sportsOnly: boolean) => {
+    const toRestore = new Set(
+      items.filter((i) => (sportsOnly ? i.isSports : !i.isSports)).map((i) => i.id)
+    );
+    onUpdateModification({
+      ...modification,
+      hiddenChannelIds: modification.hiddenChannelIds.filter((id) => !toRestore.has(id)),
+    });
+  };
+
+  const handleCreateCustomGroup = () => {
+    const trimmed = newGroupName.trim();
+    if (!trimmed) return;
+    const newGroup: CustomGroup = {
+      id: `custom-${Date.now()}`,
+      name: trimmed,
+      itemIds: [],
+    };
+    onUpdateModification({
+      ...modification,
+      customGroups: [...modification.customGroups, newGroup],
+    });
+    setNewGroupName('');
+    setEditingGroupId(newGroup.id);
+  };
+
+  const toggleChannelInCustomGroup = (groupId: string, channelId: string) => {
+    onUpdateModification({
+      ...modification,
+      customGroups: modification.customGroups.map((g) => {
+        if (g.id !== groupId) return g;
+        const exists = g.itemIds.includes(channelId);
+        return {
+          ...g,
+          itemIds: exists
+            ? g.itemIds.filter((id) => id !== channelId)
+            : [...g.itemIds, channelId],
+        };
+      }),
+    });
+  };
+
+  const deleteCustomGroup = (groupId: string) => {
+    onUpdateModification({
+      ...modification,
+      customGroups: modification.customGroups.filter((g) => g.id !== groupId),
+    });
+    if (editingGroupId === groupId) setEditingGroupId(null);
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      onImportBackup(text);
+      setBackupNotice('Settings and playlists restored successfully.');
+    } catch {
+      setBackupNotice('Invalid backup file.');
+    }
+  };
+
+  const sectionTitleMap: Record<SettingsSection, string> = {
+    overview: 'Settings',
+    general: 'General',
+    playback: 'Playback',
+    vod: 'V.O.D Preferences',
+    behavior: 'App Behavior',
+    custom_groups: 'Custom Live TV Groups',
+    groups_custom: 'Groups Customizations',
+    unhide_channels: 'Un-Hide Channels',
+    unhide_sports: 'Un-Hide Sports & Leagues',
+  };
+
+  return (
+    <div className="mx-auto max-w-4xl px-4 pt-5 pb-28 sm:px-6 md:pb-14 space-y-6">
+      {/* Top Back Header */}
+      <div className="flex items-center justify-between gap-4 border-b border-white/8 pb-4">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => (section === 'overview' ? onClose() : setSection('overview'))}
+            aria-label={section === 'overview' ? 'Back to app' : 'Back to settings menu'}
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#12151E] text-white transition-colors hover:bg-[#191E2B]"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              {sectionTitleMap[section]}
+            </h1>
+            <p className="text-xs text-slate-400">
+              Active Playlist: {activePlaylist.name}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenSourcesModal}
+          className="min-h-[40px] rounded-xl border border-white/10 bg-[#12151E] px-3.5 text-xs font-semibold text-blue-400 hover:border-blue-500/40 whitespace-nowrap"
+        >
+          Manage Sources
+        </button>
+      </div>
+
+      {section === 'overview' && (
+        <div className="space-y-8">
+          {/* App Configuration Group (Screenshot 1) */}
+          <section className="space-y-2.5">
+            <h2 className="px-1 text-sm font-medium text-slate-400">
+              App Configuration
+            </h2>
+            <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+              {[
+                {
+                  id: 'general' as SettingsSection,
+                  title: 'General',
+                  subtitle: 'Playlist updates, channel numbers & backup',
+                  icon: Settings,
+                },
+                {
+                  id: 'playback' as SettingsSection,
+                  title: 'Playback',
+                  subtitle: 'Fast zap buffering, aspect ratio & next episode',
+                  icon: Play,
+                },
+                {
+                  id: 'vod' as SettingsSection,
+                  title: 'V.O.D',
+                  subtitle: 'Resume progress, continue watching & history',
+                  icon: Film,
+                },
+                {
+                  id: 'behavior' as SettingsSection,
+                  title: 'App Behavior',
+                  subtitle: 'Startup section & navigation preferences',
+                  icon: Sliders,
+                },
+              ].map((row) => {
+                const Icon = row.icon;
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setSection(row.id)}
+                    className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">
+                        <Icon className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-display text-base font-semibold text-white">
+                          {row.title}
+                        </p>
+                        <p className="truncate text-xs text-slate-400">{row.subtitle}</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-5 w-5 text-slate-500 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Playlists Modifications Group (Screenshot 2) */}
+          <section className="space-y-2.5">
+            <h2 className="px-1 text-sm font-medium text-slate-400">
+              Playlists Modifications
+            </h2>
+            <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+              {[
+                {
+                  id: 'custom_groups' as SettingsSection,
+                  title: 'Custom Live TV Groups',
+                  subtitle: `Create & organize custom channel groups (${modification.customGroups.length})`,
+                  icon: ListChecks,
+                },
+                {
+                  id: 'groups_custom' as SettingsSection,
+                  title: 'Groups Customizations',
+                  subtitle: `Hide, reorder & pin groups (${modification.pinnedCategoryIds.length} pinned · ${modification.hiddenCategoryIds.length} hidden)`,
+                  icon: Folder,
+                },
+                {
+                  id: 'unhide_channels' as SettingsSection,
+                  title: 'Un-Hide Channels',
+                  subtitle: `Restore hidden channels (${hiddenChannels.length} hidden)`,
+                  icon: Tv,
+                },
+                {
+                  id: 'unhide_sports' as SettingsSection,
+                  title: 'Un-Hide Sports and Leagues',
+                  subtitle: `Restore hidden sports channels (${hiddenSportsItems.length} hidden)`,
+                  icon: Trophy,
+                },
+              ].map((row) => {
+                const Icon = row.icon;
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => setSection(row.id)}
+                    className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">
+                        <Icon className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-display text-base font-semibold text-white">
+                          {row.title}
+                        </p>
+                        <p className="truncate text-xs text-slate-400">{row.subtitle}</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-5 w-5 text-slate-500 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {section === 'general' && (
+        <div className="space-y-6">
+          <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+            <ToggleRow
+              label="Auto-Update Playlist on Startup"
+              description="Automatically sync your active M3U URL or Xtream portal when opening IV Stream Pro."
+              checked={settings.autoUpdateOnLaunch}
+              onChange={(val) => onUpdateSettings({ ...settings, autoUpdateOnLaunch: val })}
+            />
+            <ToggleRow
+              label="Show Channel Numbers"
+              description="Display channel index numbers alongside Live TV channels."
+              checked={settings.showChannelNumbers}
+              onChange={(val) => onUpdateSettings({ ...settings, showChannelNumbers: val })}
+            />
+            <ToggleRow
+              label="Enable Stream Proxy by Default"
+              description="Route new M3U and Xtream streams through the built-in CORS & HTTP proxy."
+              checked={settings.defaultProxyEnabled}
+              onChange={(val) => onUpdateSettings({ ...settings, defaultProxyEnabled: val })}
+            />
+          </div>
+
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-4">
+            <div>
+              <h3 className="font-display text-base font-semibold text-white">
+                Playlist Sync &amp; Backup
+              </h3>
+              <p className="text-xs text-slate-400">
+                Export or restore your saved playlists, favorites, pinned groups, and preferences.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={onRefreshPlaylist}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+              >
+                <span>Update Active Playlist Now</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExportBackup}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/10 bg-[#181C27] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#202636]"
+              >
+                <Download className="h-4 w-4" />
+                <span>Export Backup (.json)</span>
+              </button>
+              <label className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/10 bg-[#181C27] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#202636] cursor-pointer">
+                <Upload className="h-4 w-4" />
+                <span>Restore Backup</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+              </label>
+            </div>
+            {backupNotice && (
+              <p className="text-xs font-medium text-blue-400">{backupNotice}</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {section === 'playback' && (
+        <div className="space-y-6">
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3">
+            <div>
+              <p className="text-sm font-semibold text-white">Default Video Player</p>
+              <p className="text-xs text-slate-400">
+                Choose how movies, TV shows, and live channels open when clicked.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {[
+                {
+                  id: 'builtin_auto' as const,
+                  label: 'Built-in Auto (Exo + VLC)',
+                  desc: 'Starts in ExoPlayer; auto-switches to Built-in VLC if AC3/MKV codec errors occur. 100% built-in.',
+                },
+                {
+                  id: 'builtin_exoplayer' as const,
+                  label: 'Built-in ExoPlayer',
+                  desc: 'Google Shaka & HLS hardware acceleration for <1s stream startup and rapid channel zapping.',
+                },
+                {
+                  id: 'builtin_vlc' as const,
+                  label: 'Built-in VLC Engine',
+                  desc: 'Internal VLC/FFmpeg engine for universal codec support (MKV, AC3, EAC3, DTS). No separate app.',
+                },
+              ].map((pOpt) => {
+                const active = (settings.defaultPlayer || 'builtin_auto') === pOpt.id;
+                return (
+                  <button
+                    key={pOpt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, defaultPlayer: pOpt.id })}
+                    className={`rounded-2xl border p-3.5 text-left transition-colors ${
+                      active
+                        ? 'border-blue-500 bg-blue-600/15 text-white'
+                        : 'border-white/8 bg-[#171A24] text-slate-300 hover:bg-[#1D2230]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold">{pOpt.label}</p>
+                    <p className="mt-0.5 text-xs text-slate-400">{pOpt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3">
+            <div>
+              <p className="text-sm font-semibold text-white">Video Player Engine</p>
+              <p className="text-xs text-slate-400">
+                Choose the primary fast adaptive streaming engine or secondary compatibility remux engine.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {[
+                {
+                  id: 'primary' as const,
+                  label: 'Primary · Fast HLS & MPEG-TS',
+                  desc: 'Low-latency hls.js & mpegts.js with hardware <video> decoding for <1s startup & fast zapping',
+                },
+                {
+                  id: 'secondary' as const,
+                  label: 'Secondary · Shaka & Remux (VLC Compat)',
+                  desc: 'Shaka adaptive DASH/HLS + FFmpeg remux with VLC headers for MKV, HEVC & AC3',
+                },
+              ].map((eng) => {
+                const active = (settings.playerEngine || 'primary') === eng.id;
+                return (
+                  <button
+                    key={eng.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, playerEngine: eng.id })}
+                    className={`rounded-2xl border p-3.5 text-left transition-colors ${
+                      active
+                        ? 'border-blue-500 bg-blue-600/15 text-white'
+                        : 'border-white/8 bg-[#171A24] text-slate-300 hover:bg-[#1D2230]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold">{eng.label}</p>
+                    <p className="mt-0.5 text-xs text-slate-400">{eng.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3">
+            <div>
+              <p className="text-sm font-semibold text-white">Live Buffering &amp; Zap Speed</p>
+              <p className="text-xs text-slate-400">
+                Choose between instant channel switching or larger buffer stability on slower connections.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {[
+                { id: 'fast' as const, label: 'Fast Zap', desc: 'Lowest latency channel switch' },
+                { id: 'balanced' as const, label: 'Balanced', desc: 'Recommended default buffer' },
+                { id: 'stable' as const, label: 'Stable Buffer', desc: 'Extra buffer for high-bitrate 4K' },
+              ].map((opt) => {
+                const active = settings.bufferMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, bufferMode: opt.id })}
+                    className={`rounded-2xl border p-3.5 text-left transition-colors ${
+                      active
+                        ? 'border-blue-500 bg-blue-600/15 text-white'
+                        : 'border-white/8 bg-[#171A24] text-slate-300 hover:bg-[#1D2230]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold">{opt.label}</p>
+                    <p className="mt-0.5 text-xs text-slate-400">{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+            <div className="flex items-center justify-between gap-4 px-5 py-4">
+              <div>
+                <p className="text-sm font-semibold text-white">Default Video Aspect</p>
+                <p className="text-xs text-slate-400">
+                  Fit preserves original framing; Fill expands to screen edges.
+                </p>
+              </div>
+              <div className="flex rounded-xl bg-[#1A1E2A] p-1">
+                {(['fit', 'fill'] as const).map((aspect) => (
+                  <button
+                    key={aspect}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, defaultAspect: aspect })}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                      settings.defaultAspect === aspect
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {aspect}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <ToggleRow
+              label="Auto-Play Next Episode"
+              description="Automatically prompt or advance when a TV Show episode finishes."
+              checked={settings.autoPlayNextEpisode}
+              onChange={(val) => onUpdateSettings({ ...settings, autoPlayNextEpisode: val })}
+            />
+            <ToggleRow
+              label="Quick Zap & Recall Controls"
+              description="Show Previous/Next channel & Last Channel Recall inside the live player."
+              checked={settings.showQuickZapBar}
+              onChange={(val) => onUpdateSettings({ ...settings, showQuickZapBar: val })}
+            />
+            <ToggleRow
+              label="Force HLS (.m3u8) for Live TV"
+              description="Replace .ts with .m3u8 in Live TV streams so hls.js decodes them natively with AAC audio."
+              checked={Boolean(settings.forceHlsForLive)}
+              onChange={(val) => onUpdateSettings({ ...settings, forceHlsForLive: val })}
+            />
+          </div>
+        </div>
+      )}
+
+      {section === 'vod' && (
+        <div className="space-y-6">
+          <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+            <ToggleRow
+              label="Resume V.O.D Progress"
+              description="Automatically seek Movies and TV Show episodes to your last watched timestamp."
+              checked={settings.resumeVodProgress}
+              onChange={(val) => onUpdateSettings({ ...settings, resumeVodProgress: val })}
+            />
+            <ToggleRow
+              label="Show Continue Watching on Home"
+              description="Display Continue Watching Movies and TV Shows rows on the Home dashboard."
+              checked={settings.showContinueWatching}
+              onChange={(val) => onUpdateSettings({ ...settings, showContinueWatching: val })}
+            />
+          </div>
+
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-semibold text-white">Clear Watch History</p>
+              <p className="text-xs text-slate-400">
+                Reset Top 10 Watched Channels and Continue Watching progress locally.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClearWatchHistory}
+              className="min-h-[40px] rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 shrink-0"
+            >
+              Clear History
+            </button>
+          </div>
+        </div>
+      )}
+
+      {section === 'behavior' && (
+        <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-4">
+          <div>
+            <p className="text-sm font-semibold text-white">Startup Section</p>
+            <p className="text-xs text-slate-400">
+              Choose which screen opens automatically when you launch IV Stream Pro.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            {(
+              [
+                { id: 'home', label: 'Home' },
+                { id: 'live', label: 'Live TV' },
+                { id: 'movies', label: 'Movies' },
+                { id: 'series', label: 'TV Shows' },
+                { id: 'sports', label: 'Sports' },
+              ] as Array<{ id: NavTab; label: string }>
+            ).map((tab) => {
+              const active = settings.startupTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ ...settings, startupTab: tab.id })}
+                  className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'border-blue-500 bg-blue-600 text-white'
+                      : 'border-white/8 bg-[#171A24] text-slate-300 hover:bg-[#1E2332]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {section === 'groups_custom' && (
+        <div className="space-y-4">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={groupFilterQuery}
+              onChange={(e) => setGroupFilterQuery(e.target.value)}
+              placeholder="Search groups to pin, hide, or reorder..."
+              className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#12141B] pl-10 pr-4 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+            {filteredCategories.length === 0 ? (
+              <p className="p-8 text-center text-sm text-slate-400">
+                No matching categories in {activePlaylist.name}.
+              </p>
+            ) : (
+              filteredCategories.map((cat) => {
+                const isPinned = modification.pinnedCategoryIds.includes(cat.id);
+                const isHidden = modification.hiddenCategoryIds.includes(cat.id);
+                return (
+                  <div
+                    key={cat.id}
+                    className="flex items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`truncate text-sm font-semibold ${
+                          isHidden ? 'text-slate-500 line-through' : 'text-white'
+                        }`}
+                      >
+                        {cat.name}
+                      </p>
+                      <p className="text-xs text-slate-400 font-mono tabular-nums">
+                        {cat.type === 'live'
+                          ? 'Live TV'
+                          : cat.type === 'movie'
+                            ? 'Movies'
+                            : 'TV Shows'}{' '}
+                        · {cat.count}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => moveCategory(cat.id, -1)}
+                        aria-label={`Move ${cat.name} up`}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/8 bg-[#181C26] text-slate-300 hover:text-white"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveCategory(cat.id, 1)}
+                        aria-label={`Move ${cat.name} down`}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/8 bg-[#181C26] text-slate-300 hover:text-white"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => togglePinnedCategory(cat.id)}
+                        aria-label={isPinned ? `Unpin ${cat.name}` : `Pin ${cat.name}`}
+                        className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+                          isPinned
+                            ? 'border-blue-500/40 bg-blue-600/20 text-blue-400'
+                            : 'border-white/8 bg-[#181C26] text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Pin className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleHiddenCategory(cat.id)}
+                        aria-label={isHidden ? `Show ${cat.name}` : `Hide ${cat.name}`}
+                        className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+                          isHidden
+                            ? 'border-rose-500/40 bg-rose-500/15 text-rose-400'
+                            : 'border-white/8 bg-[#181C26] text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {isHidden ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {section === 'custom_groups' && (
+        <div className="space-y-5">
+          <div className="flex gap-2.5">
+            <input
+              type="text"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="New group name (e.g. Family Favorites, Sports Mix)..."
+              className="flex-1 min-h-[42px] rounded-xl border border-white/10 bg-[#12141B] px-4 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleCreateCustomGroup}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Create Group</span>
+            </button>
+          </div>
+
+          {modification.customGroups.length === 0 ? (
+            <div className="rounded-3xl border border-white/8 bg-[#12141B] p-8 text-center text-sm text-slate-400">
+              No custom Live TV groups yet. Create one above to bundle your favorite channels together.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {modification.customGroups.map((group) => {
+                const isEditing = editingGroupId === group.id;
+                return (
+                  <div
+                    key={group.id}
+                    className="rounded-3xl border border-white/8 bg-[#12141B] overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between gap-3 px-5 py-4">
+                      <div>
+                        <p className="font-display text-base font-semibold text-white">
+                          {group.name}
+                        </p>
+                        <p className="text-xs text-slate-400 font-mono tabular-nums">
+                          {group.itemIds.length} channels selected
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingGroupId(isEditing ? null : group.id)
+                          }
+                          className="min-h-[36px] rounded-lg border border-white/10 bg-[#181C27] px-3 text-xs font-semibold text-blue-400 hover:bg-[#202636]"
+                        >
+                          {isEditing ? 'Done' : 'Edit Channels'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteCustomGroup(group.id)}
+                          aria-label={`Delete ${group.name}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-500/20 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div className="border-t border-white/8 bg-[#0D0F15] p-4 space-y-3">
+                        <input
+                          type="search"
+                          value={channelPickerQuery}
+                          onChange={(e) => setChannelPickerQuery(e.target.value)}
+                          placeholder="Search Live TV channels to add or remove..."
+                          className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#141822] px-3.5 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                        />
+                        <div className="max-h-60 overflow-y-auto space-y-1">
+                          {filteredLiveForGroup.map((ch) => {
+                            const selected = group.itemIds.includes(ch.id);
+                            return (
+                              <button
+                                key={ch.id}
+                                type="button"
+                                onClick={() =>
+                                  toggleChannelInCustomGroup(group.id, ch.id)
+                                }
+                                className={`w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                                  selected
+                                    ? 'bg-blue-600/20 text-white border border-blue-500/40'
+                                    : 'text-slate-300 hover:bg-white/5'
+                                }`}
+                              >
+                                <span className="truncate font-medium">{ch.name}</span>
+                                <span className="text-[11px] text-slate-400 shrink-0">
+                                  {selected ? 'Added' : 'Add'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {(section === 'unhide_channels' || section === 'unhide_sports') && (
+        <div className="space-y-4">
+          {(() => {
+            const isSports = section === 'unhide_sports';
+            const list = isSports ? hiddenSportsItems : hiddenChannels;
+            return list.length === 0 ? (
+              <div className="rounded-3xl border border-white/8 bg-[#12141B] p-8 text-center text-sm text-slate-400">
+                No hidden {isSports ? 'sports channels' : 'channels'} right now. You can hide any channel directly from the channel list.
+              </div>
+            ) : (
+              <>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => unhideAll(isSports)}
+                    className="min-h-[38px] rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-500"
+                  >
+                    Restore All ({list.length})
+                  </button>
+                </div>
+                <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+                  {list.map((ch) => (
+                    <div
+                      key={ch.id}
+                      className="flex items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {ch.name}
+                        </p>
+                        <p className="truncate text-xs text-slate-400">
+                          {ch.categoryName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => unhideChannel(ch.id)}
+                        className="min-h-[36px] rounded-lg border border-white/10 bg-[#181C26] px-3 text-xs font-semibold text-blue-400 hover:bg-[#202636]"
+                      >
+                        Un-Hide
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
+        </div>
+      )}
+    </div>
+  );
+}

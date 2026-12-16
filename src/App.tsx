@@ -1,0 +1,652 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { HeaderBar } from './components/HeaderBar';
+import { HomeView } from './components/HomeView';
+import { MediaCatalogView } from './components/MediaCatalogView';
+import { MediaDetailModal } from './components/MediaDetailModal';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { PlaylistModal } from './components/PlaylistModal';
+import { SearchModal } from './components/SearchModal';
+import { SettingsView } from './components/SettingsView';
+import { VideoPlayerModal } from './components/VideoPlayerModal';
+import { useDpadNavigation } from './utils/useDpadNavigation';
+import {
+  STARTER_MEDIA_ITEMS,
+  STARTER_PLAYLIST,
+  STARTER_PLAYLIST_ID,
+} from './data/starterPlaylist';
+import {
+  connectXtreamPortal,
+  deletePlaylistItemsFromCache,
+  fetchXtreamAllStreams,
+  loadPlaylistItemsFromCache,
+  parseM3USource,
+  savePlaylistItemsToCache,
+} from './services/iptvService';
+import { launchExternalVlc } from './utils/m3uParser';
+import type {
+  AppSettings,
+  EpisodeItem,
+  FeaturedItem,
+  MediaItem,
+  NavTab,
+  PlaylistModification,
+  PlaylistProfile,
+  WatchHistoryEntry,
+} from './types/iptv';
+
+const STORAGE_KEYS = {
+  playlists: 'velastream_playlists_v1',
+  activePlaylistId: 'velastream_active_playlist_v1',
+  favorites: 'velastream_favorites_v1',
+  history: 'velastream_history_v1',
+  settings: 'ivstream_settings_v1',
+  modifications: 'ivstream_modifications_v1',
+};
+
+const DEFAULT_SETTINGS: AppSettings = {
+  autoUpdateOnLaunch: false,
+  showChannelNumbers: true,
+  defaultProxyEnabled: true,
+  bufferMode: 'balanced',
+  defaultAspect: 'fit',
+  resumeVodProgress: true,
+  showContinueWatching: true,
+  autoPlayNextEpisode: true,
+  startupTab: 'home',
+  showQuickZapBar: true,
+  playerEngine: 'primary',
+  forceHlsForLive: false,
+  defaultPlayer: 'builtin_auto',
+};
+
+const EMPTY_MODIFICATION: PlaylistModification = {
+  hiddenCategoryIds: [],
+  pinnedCategoryIds: [],
+  categoryOrder: [],
+  hiddenChannelIds: [],
+  customGroups: [],
+};
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [playlists, setPlaylists] = useState<PlaylistProfile[]>(() => {
+    const saved = readJson<PlaylistProfile[]>(STORAGE_KEYS.playlists, []);
+    return saved.length > 0 ? saved : [STARTER_PLAYLIST];
+  });
+
+  const [activePlaylistId, setActivePlaylistId] = useState<string>(() => {
+    const savedId = localStorage.getItem(STORAGE_KEYS.activePlaylistId);
+    return savedId || STARTER_PLAYLIST_ID;
+  });
+
+  const activePlaylist = useMemo(
+    () => playlists.find((p) => p.id === activePlaylistId) || playlists[0] || STARTER_PLAYLIST,
+    [activePlaylistId, playlists]
+  );
+
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...readJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {}),
+  }));
+
+  const [modificationsMap, setModificationsMap] = useState<
+    Record<string, PlaylistModification>
+  >(() => readJson<Record<string, PlaylistModification>>(STORAGE_KEYS.modifications, {}));
+
+  const activeModification = useMemo<PlaylistModification>(
+    () => modificationsMap[activePlaylist.id] || EMPTY_MODIFICATION,
+    [activePlaylist.id, modificationsMap]
+  );
+
+  const [items, setItems] = useState<MediaItem[]>(STARTER_MEDIA_ITEMS);
+  const [activeTab, setActiveTab] = useState<NavTab>(() => settings.startupTab || 'home');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+
+  const [favorites, setFavorites] = useState<Set<string>>(() => {
+    const arr = readJson<string[]>(STORAGE_KEYS.favorites, []);
+    return new Set(arr);
+  });
+
+  const [watchHistory, setWatchHistory] = useState<WatchHistoryEntry[]>(() =>
+    readJson<WatchHistoryEntry[]>(STORAGE_KEYS.history, [])
+  );
+
+  const [connectModalTab, setConnectModalTab] = useState<
+    'xtream' | 'm3u_url' | 'm3u_file' | 'manage' | null
+  >(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [isRefreshingPlaylist, setIsRefreshingPlaylist] = useState(false);
+  const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
+  const [previousChannel, setPreviousChannel] = useState<MediaItem | null>(null);
+  const [playingState, setPlayingState] = useState<{
+    item: MediaItem;
+    episodeLabel?: string;
+    initialProgressSeconds?: number;
+    initialStreamMode?: 'auto' | 'shaka' | 'hls' | 'mpegts' | 'mp4' | 'transcode';
+  } | null>(null);
+
+  useDpadNavigation(Boolean(playingState));
+
+  // Persist playlist metadata & settings
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(playlists));
+  }, [playlists]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.activePlaylistId, activePlaylist.id);
+  }, [activePlaylist.id]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(Array.from(favorites)));
+  }, [favorites]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(watchHistory.slice(0, 120)));
+  }, [watchHistory]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+  }, [settings]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.modifications, JSON.stringify(modificationsMap));
+  }, [modificationsMap]);
+
+  // Load active playlist media items from IndexedDB cache or starter fallback
+  useEffect(() => {
+    let cancelled = false;
+    if (activePlaylist.id === STARTER_PLAYLIST_ID) {
+      setItems(STARTER_MEDIA_ITEMS);
+      return;
+    }
+    loadPlaylistItemsFromCache(activePlaylist.id).then((cached) => {
+      if (!cancelled) {
+        setItems(cached);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePlaylist.id]);
+
+  const recordWatchHistory = useCallback(
+    (
+      media: MediaItem,
+      progressSeconds = 0,
+      durationSeconds = 0,
+      episodeLabel?: string
+    ) => {
+      setWatchHistory((prev) => {
+        const existingIdx = prev.findIndex((h) => h.mediaId === media.id);
+        const now = Date.now();
+        if (existingIdx !== -1) {
+          const existing = prev[existingIdx];
+          const updated: WatchHistoryEntry = {
+            ...existing,
+            streamUrl: media.streamUrl || existing.streamUrl,
+            watchCount: progressSeconds === 0 ? existing.watchCount + 1 : existing.watchCount,
+            lastWatchedAt: now,
+            progressSeconds:
+              progressSeconds > 0 ? progressSeconds : existing.progressSeconds,
+            durationSeconds:
+              durationSeconds > 0 ? durationSeconds : existing.durationSeconds,
+            episodeLabel: episodeLabel || existing.episodeLabel,
+          };
+          const next = [...prev];
+          next[existingIdx] = updated;
+          return next;
+        }
+        return [
+          {
+            mediaId: media.id,
+            playlistId: media.playlistId,
+            type: media.type,
+            name: media.name,
+            logo: media.logo,
+            backdrop: media.backdrop,
+            streamUrl: media.streamUrl,
+            categoryName: media.categoryName,
+            watchCount: 1,
+            lastWatchedAt: now,
+            progressSeconds,
+            durationSeconds,
+            episodeLabel,
+          },
+          ...prev,
+        ];
+      });
+    },
+    []
+  );
+
+  const handlePlayMedia = (
+    media: MediaItem,
+    episodeLabel?: string,
+    forcedStreamMode?: 'auto' | 'shaka' | 'hls' | 'mpegts' | 'mp4' | 'transcode'
+  ) => {
+    if (settings.defaultPlayer === 'external_app') {
+      launchExternalVlc(media.streamUrl);
+      return;
+    }
+    const resolvedStreamMode =
+      forcedStreamMode || (settings.defaultPlayer === 'builtin_vlc' ? 'transcode' : undefined);
+    if (
+      playingState &&
+      playingState.item.type === 'live' &&
+      media.type === 'live' &&
+      playingState.item.id !== media.id
+    ) {
+      setPreviousChannel(playingState.item);
+    }
+    const existingHistory = watchHistory.find((h) => h.mediaId === media.id);
+    recordWatchHistory(media, 0, 0, episodeLabel);
+    setPlayingState({
+      item: media,
+      episodeLabel,
+      initialProgressSeconds: existingHistory?.progressSeconds || 0,
+      initialStreamMode: resolvedStreamMode,
+    });
+  };
+
+  const handlePlayFeatured = (featured: FeaturedItem) => {
+    const syntheticItem: MediaItem = {
+      id: featured.id,
+      playlistId: activePlaylist.id,
+      type: featured.mediaType,
+      name: featured.title,
+      streamUrl: featured.streamUrl,
+      backdrop: featured.backdrop,
+      logo: featured.backdrop,
+      categoryId: 'featured',
+      categoryName: featured.genre,
+      isSports: false,
+      year: featured.year,
+      rating: featured.rating,
+      plot: featured.plot,
+    };
+    handlePlayMedia(syntheticItem);
+  };
+
+  const handlePlayEpisode = (
+    seriesItem: MediaItem,
+    ep: EpisodeItem,
+    forcedStreamMode?: 'auto' | 'transcode'
+  ) => {
+    const epMedia: MediaItem = {
+      ...seriesItem,
+      streamUrl: ep.streamUrl,
+      backdrop: ep.thumbnail || seriesItem.backdrop,
+    };
+    const label = `S${String(ep.seasonNum).padStart(2, '0')}E${String(
+      ep.episodeNum
+    ).padStart(2, '0')}`;
+    setDetailItem(null);
+    handlePlayMedia(epMedia, label, forcedStreamMode);
+  };
+
+  const handleToggleFavorite = (mediaId: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(mediaId)) next.delete(mediaId);
+      else next.add(mediaId);
+      return next;
+    });
+  };
+
+  const handleNavigateTab = (tab: NavTab, categoryId?: string) => {
+    setActiveTab(tab);
+    setSettingsOpen(false);
+    setSelectedCategoryId(categoryId || 'all');
+    if (tab !== 'home') {
+      setSearchOpen(false);
+    }
+  };
+
+  const handleUpdateModification = (nextMod: PlaylistModification) => {
+    setModificationsMap((prev) => ({
+      ...prev,
+      [activePlaylist.id]: nextMod,
+    }));
+  };
+
+  const handleHideChannel = (mediaId: string) => {
+    if (activeModification.hiddenChannelIds.includes(mediaId)) return;
+    handleUpdateModification({
+      ...activeModification,
+      hiddenChannelIds: [...activeModification.hiddenChannelIds, mediaId],
+    });
+  };
+
+  const handleExportBackup = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      playlists,
+      activePlaylistId,
+      favorites: Array.from(favorites),
+      settings,
+      modificationsMap,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `iv-stream-pro-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportBackup = (jsonText: string) => {
+    const data = JSON.parse(jsonText) as {
+      playlists?: PlaylistProfile[];
+      activePlaylistId?: string;
+      favorites?: string[];
+      settings?: Partial<AppSettings>;
+      modificationsMap?: Record<string, PlaylistModification>;
+    };
+    if (Array.isArray(data.playlists) && data.playlists.length > 0) {
+      setPlaylists(data.playlists);
+      if (data.activePlaylistId) setActivePlaylistId(data.activePlaylistId);
+    }
+    if (Array.isArray(data.favorites)) {
+      setFavorites(new Set(data.favorites));
+    }
+    if (data.settings) {
+      setSettings((prev) => ({ ...prev, ...data.settings }));
+    }
+    if (data.modificationsMap) {
+      setModificationsMap(data.modificationsMap);
+    }
+  };
+
+  const handlePlaylistAdded = async (profile: PlaylistProfile, newItems: MediaItem[]) => {
+    await savePlaylistItemsToCache(profile.id, newItems);
+    setPlaylists((prev) => [profile, ...prev]);
+    setActivePlaylistId(profile.id);
+    setItems(newItems);
+    setSelectedCategoryId('all');
+    if (profile.counts.live > 0) {
+      setActiveTab('live');
+    } else if (profile.counts.movie > 0) {
+      setActiveTab('movies');
+    } else {
+      setActiveTab('home');
+    }
+  };
+
+  const handlePlaylistUpdated = async (
+    updatedProfile: PlaylistProfile,
+    newItems?: MediaItem[]
+  ) => {
+    if (Array.isArray(newItems)) {
+      await savePlaylistItemsToCache(updatedProfile.id, newItems);
+    }
+    setPlaylists((prev) =>
+      prev.map((p) => (p.id === updatedProfile.id ? updatedProfile : p))
+    );
+    if (Array.isArray(newItems) && updatedProfile.id === activePlaylist.id) {
+      setItems(newItems);
+    }
+  };
+
+  const handleDeletePlaylist = async (playlistId: string) => {
+    await deletePlaylistItemsFromCache(playlistId);
+    setPlaylists((prev) => {
+      const remaining = prev.filter((p) => p.id !== playlistId);
+      const nextList = remaining.length > 0 ? remaining : [STARTER_PLAYLIST];
+      if (activePlaylistId === playlistId) {
+        setActivePlaylistId(nextList[0].id);
+      }
+      return nextList;
+    });
+  };
+
+  const handleToggleProxy = (playlistId: string) => {
+    setPlaylists((prev) =>
+      prev.map((p) => (p.id === playlistId ? { ...p, useProxy: !p.useProxy } : p))
+    );
+  };
+
+  const liveQueue = useMemo(() => {
+    if (!playingState) return [];
+    if (playingState.item.type === 'live') {
+      return items.filter((i) => i.type === 'live');
+    }
+    return [];
+  }, [items, playingState]);
+
+  const handleQuickRefreshActivePlaylist = async () => {
+    if (
+      activePlaylist.sourceType === 'starter' ||
+      activePlaylist.sourceType === 'm3u_file'
+    ) {
+      setConnectModalTab('manage');
+      return;
+    }
+
+    setIsRefreshingPlaylist(true);
+    try {
+      if (activePlaylist.sourceType === 'm3u_url' && activePlaylist.m3uUrl) {
+        const parsed = await parseM3USource({
+          url: activePlaylist.m3uUrl,
+          playlistId: activePlaylist.id,
+        });
+        await handlePlaylistUpdated(
+          {
+            ...activePlaylist,
+            lastSynced: Date.now(),
+            categories: parsed.categories,
+            counts: parsed.counts,
+          },
+          parsed.items
+        );
+      } else if (
+        activePlaylist.sourceType === 'xtream' &&
+        activePlaylist.serverUrl &&
+        activePlaylist.username &&
+        activePlaylist.password
+      ) {
+        const conn = await connectXtreamPortal({
+          serverUrl: activePlaylist.serverUrl,
+          username: activePlaylist.username,
+          password: activePlaylist.password,
+        });
+        const updatedBase: PlaylistProfile = {
+          ...activePlaylist,
+          accountInfo: conn.accountInfo,
+          serverInfo: conn.serverInfo,
+          categories: conn.categories,
+          lastSynced: Date.now(),
+        };
+        const { items: refreshedItems, categories } =
+          await fetchXtreamAllStreams(updatedBase);
+        await handlePlaylistUpdated(
+          {
+            ...updatedBase,
+            categories,
+            counts: {
+              live: refreshedItems.filter((i) => i.type === 'live').length,
+              movie: refreshedItems.filter((i) => i.type === 'movie').length,
+              series: refreshedItems.filter((i) => i.type === 'series').length,
+              sports: refreshedItems.filter((i) => i.isSports).length,
+            },
+          },
+          refreshedItems
+        );
+      }
+    } catch {
+      setConnectModalTab('manage');
+    } finally {
+      setIsRefreshingPlaylist(false);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (activeTab === 'home') {
+          setSearchOpen((prev) => !prev);
+        } else {
+          const sectionInput = document.querySelector<HTMLInputElement>(
+            'input[data-section-search="true"]'
+          );
+          sectionInput?.focus();
+        }
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab]);
+
+  return (
+    <div className="min-h-screen bg-[#06070A] text-slate-100">
+      <HeaderBar
+        activeTab={activeTab}
+        onSelectTab={(tab) => handleNavigateTab(tab)}
+        activePlaylist={activePlaylist}
+        playlists={playlists}
+        onSwitchPlaylist={(id) => {
+          setActivePlaylistId(id);
+          setSelectedCategoryId('all');
+        }}
+        onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+        onOpenSearch={() => setSearchOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <main>
+        {settingsOpen ? (
+          <SettingsView
+            settings={settings}
+            onUpdateSettings={setSettings}
+            activePlaylist={activePlaylist}
+            items={items}
+            modification={activeModification}
+            onUpdateModification={handleUpdateModification}
+            onClearWatchHistory={() => setWatchHistory([])}
+            onRefreshPlaylist={handleQuickRefreshActivePlaylist}
+            onExportBackup={handleExportBackup}
+            onImportBackup={handleImportBackup}
+            onOpenSourcesModal={() => setConnectModalTab('manage')}
+            onClose={() => setSettingsOpen(false)}
+          />
+        ) : activeTab === 'home' ? (
+          <HomeView
+            activePlaylist={activePlaylist}
+            items={items}
+            watchHistory={watchHistory}
+            settings={settings}
+            modification={activeModification}
+            onPlayMedia={(item) => {
+              if (item.type === 'series') setDetailItem(item);
+              else handlePlayMedia(item);
+            }}
+            onPlayFeatured={handlePlayFeatured}
+            onNavigateTab={handleNavigateTab}
+            onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+            onRefreshPlaylist={handleQuickRefreshActivePlaylist}
+            isRefreshingPlaylist={isRefreshingPlaylist}
+          />
+        ) : (
+          <MediaCatalogView
+            mode={activeTab}
+            activePlaylist={activePlaylist}
+            items={items}
+            selectedCategoryId={selectedCategoryId}
+            onSelectCategoryId={setSelectedCategoryId}
+            favorites={favorites}
+            onToggleFavorite={handleToggleFavorite}
+            onHideChannel={handleHideChannel}
+            settings={settings}
+            modification={activeModification}
+            onPlayMedia={(item) => handlePlayMedia(item)}
+            onSelectMovie={(item) => setDetailItem(item)}
+            onSelectSeries={(item) => setDetailItem(item)}
+            onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+          />
+        )}
+      </main>
+
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={(tab) => handleNavigateTab(tab)}
+      />
+
+      {connectModalTab && (
+        <PlaylistModal
+          initialTab={connectModalTab}
+          playlists={playlists}
+          activePlaylistId={activePlaylist.id}
+          onClose={() => setConnectModalTab(null)}
+          onPlaylistAdded={handlePlaylistAdded}
+          onPlaylistUpdated={handlePlaylistUpdated}
+          onSwitchPlaylist={(id) => {
+            setActivePlaylistId(id);
+            setSelectedCategoryId('all');
+          }}
+          onDeletePlaylist={handleDeletePlaylist}
+          onToggleProxy={handleToggleProxy}
+          defaultProxyEnabled={settings.defaultProxyEnabled}
+        />
+      )}
+
+      {searchOpen && (
+        <SearchModal
+          items={items}
+          categories={activePlaylist.categories}
+          playlistName={activePlaylist.name}
+          onSelectMedia={(item) => {
+            if (item.type === 'live') handlePlayMedia(item);
+            else setDetailItem(item);
+          }}
+          onSelectCategory={(tab, categoryId) => handleNavigateTab(tab, categoryId)}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
+
+      {detailItem && (
+        <MediaDetailModal
+          item={detailItem}
+          playlist={activePlaylist}
+          isFavorite={favorites.has(detailItem.id)}
+          onToggleFavorite={handleToggleFavorite}
+          onPlayMovie={(movie, forcedMode) => {
+            setDetailItem(null);
+            handlePlayMedia(movie, undefined, forcedMode);
+          }}
+          onPlayEpisode={handlePlayEpisode}
+          onClose={() => setDetailItem(null)}
+        />
+      )}
+
+      {playingState && (
+        <VideoPlayerModal
+          item={playingState.item}
+          episodeLabel={playingState.episodeLabel}
+          playlist={activePlaylist}
+          settings={settings}
+          initialProgressSeconds={playingState.initialProgressSeconds}
+          initialStreamMode={playingState.initialStreamMode}
+          previousChannel={previousChannel}
+          channelQueue={liveQueue}
+          onSwitchChannel={(ch) => handlePlayMedia(ch)}
+          onProgressUpdate={recordWatchHistory}
+          onClose={() => setPlayingState(null)}
+        />
+      )}
+    </div>
+  );
+}

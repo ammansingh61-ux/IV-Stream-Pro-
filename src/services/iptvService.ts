@@ -18,9 +18,15 @@ export interface SyncProgressUpdate {
 }
 
 const DB_NAME = 'velastream_media_cache';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'playlist_items';
+const CHUNK_STORE_NAME = 'playlist_item_chunks';
 const CATEGORY_STORE_NAME = 'playlist_categories';
+const IDB_BATCH_SIZE = 1000;
+
+interface PlaylistChunkManifest {
+  keysBySection: Record<MediaSection, string[]>;
+}
 
 function openCacheDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -29,6 +35,9 @@ function openCacheDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
+      }
+      if (!db.objectStoreNames.contains(CHUNK_STORE_NAME)) {
+        db.createObjectStore(CHUNK_STORE_NAME);
       }
       if (!db.objectStoreNames.contains(CATEGORY_STORE_NAME)) {
         db.createObjectStore(CATEGORY_STORE_NAME);
@@ -39,18 +48,109 @@ function openCacheDb(): Promise<IDBDatabase> {
   });
 }
 
+async function idbGet<T>(db: IDBDatabase, storeName: string, key: string): Promise<T | undefined> {
+  return new Promise<T | undefined>((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readonly');
+    const req = tx.objectStore(storeName).get(key);
+    req.onsuccess = () => resolve(req.result as T | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbPut(
+  db: IDBDatabase,
+  storeName: string,
+  key: string,
+  value: unknown
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbDeleteKeys(
+  db: IDBDatabase,
+  storeName: string,
+  keys: string[]
+): Promise<void> {
+  if (keys.length === 0) return;
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+    for (const key of keys) {
+      store.delete(key);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function savePlaylistSectionBatched(
+  playlistId: string,
+  section: MediaSection,
+  sectionItems: MediaItem[],
+  batchSize = IDB_BATCH_SIZE
+): Promise<void> {
+  try {
+    const db = await openCacheDb();
+    const manifestKey = `${playlistId}:manifest`;
+    const existingManifest = (await idbGet<PlaylistChunkManifest>(
+      db,
+      CHUNK_STORE_NAME,
+      manifestKey
+    )) || {
+      keysBySection: { live: [], movie: [], series: [] },
+    };
+
+    const previousKeys = existingManifest.keysBySection[section] || [];
+    const nextKeys: string[] = [];
+
+    for (let offset = 0, batchIdx = 0; offset < sectionItems.length; offset += batchSize, batchIdx++) {
+      const slice = sectionItems.slice(offset, offset + batchSize);
+      const chunkKey = `${playlistId}:${section}:${batchIdx}`;
+      await idbPut(db, CHUNK_STORE_NAME, chunkKey, slice);
+      nextKeys.push(chunkKey);
+    }
+
+    const staleKeys = previousKeys.slice(nextKeys.length);
+    if (staleKeys.length > 0) {
+      await idbDeleteKeys(db, CHUNK_STORE_NAME, staleKeys);
+    }
+
+    const nextManifest: PlaylistChunkManifest = {
+      keysBySection: {
+        live: existingManifest.keysBySection.live || [],
+        movie: existingManifest.keysBySection.movie || [],
+        series: existingManifest.keysBySection.series || [],
+        [section]: nextKeys,
+      },
+    };
+    await idbPut(db, CHUNK_STORE_NAME, manifestKey, nextManifest);
+  } catch {
+    // Fallback silently if IndexedDB is unavailable
+  }
+}
+
 export async function savePlaylistItemsToCache(
   playlistId: string,
   items: MediaItem[]
 ): Promise<void> {
   try {
-    const db = await openCacheDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(items, playlistId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    const live: MediaItem[] = [];
+    const movie: MediaItem[] = [];
+    const series: MediaItem[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.type === 'live') live.push(it);
+      else if (it.type === 'movie') movie.push(it);
+      else series.push(it);
+    }
+    await savePlaylistSectionBatched(playlistId, 'live', live, IDB_BATCH_SIZE);
+    await savePlaylistSectionBatched(playlistId, 'movie', movie, IDB_BATCH_SIZE);
+    await savePlaylistSectionBatched(playlistId, 'series', series, IDB_BATCH_SIZE);
   } catch {
     // Fallback silently if IndexedDB is unavailable
   }
@@ -59,12 +159,34 @@ export async function savePlaylistItemsToCache(
 export async function loadPlaylistItemsFromCache(playlistId: string): Promise<MediaItem[]> {
   try {
     const db = await openCacheDb();
-    return await new Promise<MediaItem[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(playlistId);
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
-      req.onerror = () => reject(req.error);
-    });
+    if (db.objectStoreNames.contains(CHUNK_STORE_NAME)) {
+      const manifest = await idbGet<PlaylistChunkManifest>(
+        db,
+        CHUNK_STORE_NAME,
+        `${playlistId}:manifest`
+      );
+      if (manifest && manifest.keysBySection) {
+        const allKeys = [
+          ...(manifest.keysBySection.live || []),
+          ...(manifest.keysBySection.movie || []),
+          ...(manifest.keysBySection.series || []),
+        ];
+        if (allKeys.length === 0) return [];
+        const loaded: MediaItem[] = [];
+        for (const chunkKey of allKeys) {
+          const chunk = await idbGet<MediaItem[]>(db, CHUNK_STORE_NAME, chunkKey);
+          if (Array.isArray(chunk)) {
+            for (let i = 0; i < chunk.length; i++) {
+              loaded.push(chunk[i]);
+            }
+          }
+        }
+        return loaded;
+      }
+    }
+
+    const legacy = await idbGet<MediaItem[]>(db, STORE_NAME, playlistId);
+    return Array.isArray(legacy) ? legacy : [];
   } catch {
     return [];
   }
@@ -76,12 +198,7 @@ export async function savePlaylistCategoriesToCache(
 ): Promise<void> {
   try {
     const db = await openCacheDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(CATEGORY_STORE_NAME, 'readwrite');
-      tx.objectStore(CATEGORY_STORE_NAME).put(categories, playlistId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await idbPut(db, CATEGORY_STORE_NAME, playlistId, categories);
   } catch {
     // Fallback silently if IndexedDB is unavailable
   }
@@ -92,12 +209,8 @@ export async function loadPlaylistCategoriesFromCache(
 ): Promise<CategoryItem[]> {
   try {
     const db = await openCacheDb();
-    return await new Promise<CategoryItem[]>((resolve, reject) => {
-      const tx = db.transaction(CATEGORY_STORE_NAME, 'readonly');
-      const req = tx.objectStore(CATEGORY_STORE_NAME).get(playlistId);
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
-      req.onerror = () => reject(req.error);
-    });
+    const res = await idbGet<CategoryItem[]>(db, CATEGORY_STORE_NAME, playlistId);
+    return Array.isArray(res) ? res : [];
   } catch {
     return [];
   }
@@ -106,6 +219,19 @@ export async function loadPlaylistCategoriesFromCache(
 export async function deletePlaylistItemsFromCache(playlistId: string): Promise<void> {
   try {
     const db = await openCacheDb();
+    if (db.objectStoreNames.contains(CHUNK_STORE_NAME)) {
+      const manifestKey = `${playlistId}:manifest`;
+      const manifest = await idbGet<PlaylistChunkManifest>(db, CHUNK_STORE_NAME, manifestKey);
+      const keysToDelete = [manifestKey];
+      if (manifest?.keysBySection) {
+        keysToDelete.push(
+          ...(manifest.keysBySection.live || []),
+          ...(manifest.keysBySection.movie || []),
+          ...(manifest.keysBySection.series || [])
+        );
+      }
+      await idbDeleteKeys(db, CHUNK_STORE_NAME, keysToDelete);
+    }
     await new Promise<void>((resolve, reject) => {
       const storeNames = [STORE_NAME];
       if (db.objectStoreNames.contains(CATEGORY_STORE_NAME)) {
@@ -202,12 +328,12 @@ async function nativeXtreamGet<T>(
   fullApiUrl: string,
   options?: { timeoutMs?: number; signal?: AbortSignal }
 ): Promise<T> {
-  const timeoutMs = options?.timeoutMs ?? 20000;
+  const timeoutMs = Math.max(options?.timeoutMs ?? 60000, 60000);
   const response = await withRequestTimeout(
     CapacitorHttp.get({
       url: fullApiUrl,
-      connectTimeout: 15000,
-      readTimeout: Math.max(timeoutMs, 60000),
+      connectTimeout: 60000,
+      readTimeout: timeoutMs,
       headers: {
         'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
         Accept: 'application/json, text/plain, */*',
@@ -488,7 +614,8 @@ async function mapLiveStreamsToItemsAsync(
 async function mapVodStreamsToItemsAsync(
   playlist: PlaylistProfile,
   vodList: unknown[],
-  vodCategories: CategoryItem[]
+  vodCategories: CategoryItem[],
+  onBatchProgress?: (processedCount: number, totalCount: number) => void
 ): Promise<{ items: MediaItem[]; categories: CategoryItem[] }> {
   const categoryNameLookup = new Map<string, string>();
   const categoryCountMap = new Map<string, number>();
@@ -503,37 +630,50 @@ async function mapVodStreamsToItemsAsync(
   const p = encodeURIComponent(playlist.password || '');
 
   const items: MediaItem[] = [];
+  const total = vodList.length;
 
-  for (let i = 0; i < vodList.length; i++) {
-    if (i > 0 && i % 2500 === 0) {
+  for (let start = 0; start < total; start += IDB_BATCH_SIZE) {
+    const end = Math.min(total, start + IDB_BATCH_SIZE);
+    const batchItems: MediaItem[] = [];
+
+    for (let i = start; i < end; i++) {
+      const row = vodList[i] as Record<string, unknown>;
+      const streamId = Number(row.stream_id || row.vod_id || row.id || 0);
+      const catIdsArr = Array.isArray(row.category_ids) ? row.category_ids : [];
+      const rawCatId = String(row.category_id ?? catIdsArr[0] ?? 'uncategorized');
+      const catKey = `movie:${rawCatId}`;
+      const catName = categoryNameLookup.get(catKey) || 'Movies';
+      const name = String(row.name || row.title || `Movie ${i + 1}`);
+      const ext = row.container_extension ? String(row.container_extension) : 'mp4';
+      categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
+
+      const mappedItem: MediaItem = {
+        id: `${playlist.id}-movie-${streamId || i}`,
+        playlistId: playlist.id,
+        type: 'movie',
+        name,
+        streamId,
+        streamUrl: `${base}/movie/${u}/${p}/${streamId}.${ext}`,
+        logo: row.stream_icon ? String(row.stream_icon) : undefined,
+        categoryId: catKey,
+        categoryName: catName,
+        isSports: detectIsSports(name, catName),
+        rating: row.rating ? String(row.rating) : undefined,
+        containerExtension: ext,
+        added: row.added ? String(row.added) : undefined,
+      };
+      batchItems.push(mappedItem);
+      items.push(mappedItem);
+    }
+
+    onBatchProgress?.(end, total);
+    if (end < total) {
       await new Promise<void>((r) => window.setTimeout(r, 0));
     }
-    const row = vodList[i] as Record<string, unknown>;
-    const streamId = Number(row.stream_id || row.vod_id || row.id || 0);
-    const catIdsArr = Array.isArray(row.category_ids) ? row.category_ids : [];
-    const rawCatId = String(row.category_id ?? catIdsArr[0] ?? 'uncategorized');
-    const catKey = `movie:${rawCatId}`;
-    const catName = categoryNameLookup.get(catKey) || 'Movies';
-    const name = String(row.name || row.title || `Movie ${i + 1}`);
-    const ext = row.container_extension ? String(row.container_extension) : 'mp4';
-    categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
-
-    items.push({
-      id: `${playlist.id}-movie-${streamId || i}`,
-      playlistId: playlist.id,
-      type: 'movie',
-      name,
-      streamId,
-      streamUrl: `${base}/movie/${u}/${p}/${streamId}.${ext}`,
-      logo: row.stream_icon ? String(row.stream_icon) : undefined,
-      categoryId: catKey,
-      categoryName: catName,
-      isSports: detectIsSports(name, catName),
-      rating: row.rating ? String(row.rating) : undefined,
-      containerExtension: ext,
-      added: row.added ? String(row.added) : undefined,
-    });
   }
+
+  // Persist VOD catalog in 1,000-item batches into IndexedDB
+  await savePlaylistSectionBatched(playlist.id, 'movie', items, IDB_BATCH_SIZE);
 
   const updatedCategories = vodCategories.map((cat) => ({
     ...cat,
@@ -599,6 +739,19 @@ async function mapSeriesStreamsToItemsAsync(
   return { items, categories: updatedCategories };
 }
 
+function normalizeXtreamListResponse(data: unknown): unknown[] {
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === 'object') {
+    const obj = data as Record<string, unknown>;
+    if ('user_info' in obj) return [];
+    const vals = Object.values(obj);
+    if (vals.length > 0 && vals.every((v) => v && typeof v === 'object')) {
+      return vals;
+    }
+  }
+  return [];
+}
+
 async function callXtreamAction(
   serverUrl: string,
   username: string,
@@ -617,8 +770,11 @@ async function callXtreamAction(
     });
     const fullApiUrl = `${base}/player_api.php?${params.toString()}`;
     try {
-      const data = await nativeXtreamGet<unknown>(fullApiUrl, { timeoutMs, signal });
-      return Array.isArray(data) ? data : [];
+      const data = await nativeXtreamGet<unknown>(fullApiUrl, {
+        timeoutMs: Math.max(timeoutMs, 60000),
+        signal,
+      });
+      return normalizeXtreamListResponse(data);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') throw err;
       if (
@@ -930,7 +1086,7 @@ export async function fetchXtreamMoviesStep(
       }
     }
 
-    onProgress?.({ percent: 52, stage: 'Syncing Movies...' });
+    onProgress?.({ percent: 48, stage: 'Downloading Movies catalog...' });
     const vodList = await callXtreamAction(
       playlist.serverUrl,
       playlist.username,
@@ -941,8 +1097,21 @@ export async function fetchXtreamMoviesStep(
       true
     );
 
-    onProgress?.({ percent: 64, stage: 'Indexing Movies...' });
-    const mapped = await mapVodStreamsToItemsAsync(playlist, vodList, movieCats);
+    onProgress?.({ percent: 58, stage: `Saving ${vodList.length.toLocaleString()} Movies...` });
+    const mapped = await mapVodStreamsToItemsAsync(
+      playlist,
+      vodList,
+      movieCats,
+      (done, total) => {
+        if (total > 0) {
+          const pct = Math.min(69, 58 + Math.round((done / total) * 11));
+          onProgress?.({
+            percent: pct,
+            stage: `Saving Movies (${done.toLocaleString()} / ${total.toLocaleString()})...`,
+          });
+        }
+      }
+    );
     onProgress?.({ percent: 70, stage: 'Movies synced' });
 
     return {
@@ -1195,6 +1364,42 @@ export async function fetchXtreamSeriesDetail(
   };
 }
 
+export async function fetchXtreamAccountInfo(
+  playlist: PlaylistProfile
+): Promise<{ accountInfo: XtreamUserInfo; serverInfo: XtreamServerInfo }> {
+  if (!playlist.serverUrl || !playlist.username || !playlist.password) {
+    throw new Error('Missing Xtream portal credentials.');
+  }
+  if (Capacitor.isNativePlatform()) {
+    const base = normalizeXtreamBase(playlist.serverUrl);
+    const params = new URLSearchParams({
+      username: playlist.username,
+      password: playlist.password,
+    });
+    const authData = await nativeXtreamGet<{
+      user_info?: Record<string, unknown>;
+      server_info?: Record<string, unknown>;
+    }>(`${base}/player_api.php?${params.toString()}`, { timeoutMs: 25000 });
+    const parsed = buildXtreamConnectResult(
+      base,
+      authData.user_info || {},
+      authData.server_info || {},
+      [],
+      [],
+      [],
+      playlist.username
+    );
+    return { accountInfo: parsed.accountInfo, serverInfo: parsed.serverInfo };
+  }
+
+  const conn = await connectXtreamPortal({
+    serverUrl: playlist.serverUrl,
+    username: playlist.username,
+    password: playlist.password,
+  });
+  return { accountInfo: conn.accountInfo, serverInfo: conn.serverInfo };
+}
+
 export async function fetchXtreamShortEpg(
   playlist: PlaylistProfile,
   streamId: number
@@ -1209,7 +1414,7 @@ export async function fetchXtreamShortEpg(
         password: playlist.password,
         action: 'get_short_epg',
         stream_id: String(streamId),
-        limit: '4',
+        limit: '12',
       });
       data = await nativeXtreamGet<{ epg_listings?: Array<Record<string, unknown>> }>(
         `${baseUrl}/player_api.php?${params.toString()}`
@@ -1224,7 +1429,7 @@ export async function fetchXtreamShortEpg(
           password: playlist.password,
           action: 'get_short_epg',
           streamId,
-          limit: 4,
+          limit: 12,
         }),
       });
       if (!res.ok) return [];

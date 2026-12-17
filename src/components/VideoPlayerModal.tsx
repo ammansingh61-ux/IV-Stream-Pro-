@@ -14,7 +14,10 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Heart,
   History,
+  Info,
+  LayoutGrid,
   ListVideo,
   Lock,
   LockOpen,
@@ -28,9 +31,9 @@ import {
   RotateCw,
   Scaling,
   Search,
-  Shield,
-  Sliders,
-  Square,
+  Settings,
+  SkipBack,
+  SkipForward,
   Sun,
   Upload,
   Volume2,
@@ -39,18 +42,28 @@ import {
 } from 'lucide-react';
 import { buildPlayableUrl, fetchXtreamShortEpg } from '../services/iptvService';
 import {
+  enterNativeOrWebPip,
+  getNativeMediaVolume,
+  lockNativeOrientation,
+  setNativeMediaVolume,
+  setNativeScreenBrightness,
+} from '../services/nativeMediaService';
+import {
   loadOnlineSubtitleText,
   searchOnlineSubtitles,
   type OnlineSubtitleResult,
 } from '../services/subtitleService';
 import { launchExternalVlc } from '../utils/m3uParser';
 import type { AppSettings, EpgListing, MediaItem, PlaylistProfile } from '../types/iptv';
+import { MediaArtwork } from './MediaArtwork';
 
 interface VideoPlayerModalProps {
   item: MediaItem;
   episodeLabel?: string;
   playlist: PlaylistProfile;
   settings: AppSettings;
+  isFavorite?: boolean;
+  onToggleFavorite?: (mediaId: string) => void;
   initialProgressSeconds?: number;
   initialStreamMode?: StreamFormatMode;
   previousChannel?: MediaItem | null;
@@ -422,6 +435,8 @@ export function VideoPlayerModal({
   episodeLabel,
   playlist,
   settings,
+  isFavorite = false,
+  onToggleFavorite,
   initialProgressSeconds = 0,
   initialStreamMode,
   previousChannel,
@@ -508,11 +523,17 @@ export function VideoPlayerModal({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [landscapeForced, setLandscapeForced] = useState(false);
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
   const [aspectMode, setAspectMode] = useState<AspectMode>(
     settings.defaultAspect === 'fill' ? 'fill' : 'fit'
   );
   const [aspectBadge, setAspectBadge] = useState<string | null>(null);
   const [brightness, setBrightness] = useState(1);
+  const [brightnessAuto, setBrightnessAuto] = useState(true);
   const [volumeLevel, setVolumeLevel] = useState(1);
   const [gestureHud, setGestureHud] = useState<{
     type: 'brightness' | 'volume';
@@ -530,15 +551,28 @@ export function VideoPlayerModal({
   const [retryToken, setRetryToken] = useState(0);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // HUD & Screen Lock
+  // HUD, Info, MultiView & Screen Lock
   const [showHud, setShowHud] = useState(true);
   const [isLocked, setIsLocked] = useState(false);
   const [showUnlockHint, setShowUnlockHint] = useState(false);
+  const [showInfoOverlay, setShowInfoOverlay] = useState(false);
   const [showChannelsDrawer, setShowChannelsDrawer] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState('');
+  const [multiViewOpen, setMultiViewOpen] = useState(false);
+  const [multiViewChannels, setMultiViewChannels] = useState<Array<MediaItem | null>>([
+    null,
+    null,
+    null,
+  ]);
+  const [multiViewMuted, setMultiViewMuted] = useState<boolean[]>([false, true, true, true]);
+  const [multiViewPickerSlot, setMultiViewPickerSlot] = useState<number | null>(null);
+  const [multiViewSearch, setMultiViewSearch] = useState('');
   const [epgListings, setEpgListings] = useState<EpgListing[]>([]);
   const [seekFlash, setSeekFlash] = useState<{ label: string; side: 'left' | 'right' } | null>(null);
   const [playerToast, setPlayerToast] = useState<string | null>(null);
+
+  const userPausedRef = useRef(false);
+  const wasPlayingRef = useRef(false);
 
   // Video / Audio / Text Track Metadata
   const [levels, setLevels] = useState<VideoLevelInfo[]>([]);
@@ -1394,8 +1428,10 @@ export function VideoPlayerModal({
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
+      userPausedRef.current = false;
       video.play().catch(() => {});
     } else {
+      userPausedRef.current = true;
       video.pause();
     }
     revealHud();
@@ -1413,9 +1449,14 @@ export function VideoPlayerModal({
       onProgressUpdate(item, effectivePos, effectiveDur, episodeLabel);
     }
     if (video) {
+      userPausedRef.current = true;
       video.pause();
       video.removeAttribute('src');
       video.load();
+    }
+    void lockNativeOrientation('unlock');
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
     }
     void cleanupEngines();
     onClose();
@@ -1469,26 +1510,34 @@ export function VideoPlayerModal({
   const toggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
     if (!el) return;
-    if (!document.fullscreenElement) {
+    if (!document.fullscreenElement && !landscapeForced) {
+      setLandscapeForced(true);
+      void lockNativeOrientation('landscape');
       await el.requestFullscreen().catch(() => {});
     } else {
-      await document.exitFullscreen().catch(() => {});
+      setLandscapeForced(false);
+      void lockNativeOrientation('unlock');
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
     }
-  }, []);
+  }, [landscapeForced]);
 
-  const togglePiP = async () => {
+  const togglePiP = useCallback(async () => {
     const video = videoRef.current;
-    if (!video || !document.pictureInPictureEnabled) return;
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
-      } else {
-        await video.requestPictureInPicture();
+        return;
+      }
+      const entered = await enterNativeOrWebPip(video);
+      if (!entered) {
+        showToast('Picture-in-Picture kept audio active in background');
       }
     } catch {
-      // Ignore PiP unsupported errors
+      showToast('Picture-in-Picture unavailable on this device');
     }
-  };
+  }, [showToast]);
 
   const handleCastToTv = async () => {
     const video = videoRef.current as CastableVideoElement | null;
@@ -1978,9 +2027,9 @@ export function VideoPlayerModal({
 
   useEffect(() => {
     revealHud();
-    if (videoRef.current) {
-      setVolumeLevel(videoRef.current.volume);
-    }
+    void getNativeMediaVolume(videoRef.current).then((vol) => {
+      setVolumeLevel(vol);
+    });
     return () => {
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
       if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);
@@ -1991,6 +2040,121 @@ export function VideoPlayerModal({
       if (gestureHudTimerRef.current) window.clearTimeout(gestureHudTimerRef.current);
     };
   }, [revealHud]);
+
+  // Responsive Portrait vs Landscape Viewport Detection
+  useEffect(() => {
+    const updateViewport = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewportSize({ width: w, height: h });
+      if (w >= h && w >= 720) {
+        setLandscapeForced(false);
+      }
+    };
+    window.addEventListener('resize', updateViewport);
+    window.addEventListener('orientationchange', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', updateViewport);
+    };
+  }, []);
+
+  // Keep Playing Outside the App: Auto Picture-in-Picture + MediaSession + Background Resume
+  useEffect(() => {
+    wasPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: catchupTitle || item.name,
+          artist: epgListings[0]?.title || item.categoryName || 'IV Stream Pro',
+          album: playlist.name,
+          artwork: item.logo ? [{ src: item.logo, sizes: '256x256', type: 'image/png' }] : [],
+        });
+        navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+        navigator.mediaSession.setActionHandler('play', () => {
+          userPausedRef.current = false;
+          videoRef.current?.play().catch(() => {});
+        });
+        navigator.mediaSession.setActionHandler('pause', () => {
+          userPausedRef.current = true;
+          videoRef.current?.pause();
+        });
+        navigator.mediaSession.setActionHandler('previoustrack', hasPrev ? () => {
+          onSwitchChannel(channelQueue[currentIdx - 1]);
+        } : null);
+        navigator.mediaSession.setActionHandler('nexttrack', hasNext ? () => {
+          onSwitchChannel(channelQueue[currentIdx + 1]);
+        } : null);
+      } catch {
+        // Ignore MediaSession unsupported browsers
+      }
+    }
+  }, [catchupTitle, channelQueue, currentIdx, epgListings, hasNext, hasPrev, isPlaying, item.categoryName, item.logo, item.name, onSwitchChannel, playlist.name]);
+
+  useEffect(() => {
+    const triggerBackgroundPip = () => {
+      const video = videoRef.current;
+      if (!video || (!wasPlayingRef.current && video.paused)) return;
+      void enterNativeOrWebPip(video);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        triggerBackgroundPip();
+      } else if (wasPlayingRef.current && !userPausedRef.current && videoRef.current?.paused) {
+        videoRef.current.play().catch(() => {});
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', triggerBackgroundPip);
+
+    let removeCapListener: (() => void) | undefined;
+    const capApp = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              addListener?: (
+                evt: string,
+                cb: (state: { isActive: boolean }) => void
+              ) => Promise<{ remove: () => Promise<void> }> | { remove: () => void };
+            };
+          };
+        };
+      }
+    ).Capacitor?.Plugins?.App;
+
+    if (capApp && typeof capApp.addListener === 'function') {
+      try {
+        const res = capApp.addListener('appStateChange', (state) => {
+          if (!state.isActive) {
+            triggerBackgroundPip();
+          } else if (wasPlayingRef.current && !userPausedRef.current && videoRef.current?.paused) {
+            videoRef.current.play().catch(() => {});
+          }
+        });
+        if (res && typeof (res as Promise<{ remove: () => Promise<void> }>).then === 'function') {
+          void (res as Promise<{ remove: () => Promise<void> }>).then((handle) => {
+            removeCapListener = () => void handle.remove();
+          });
+        } else if (res && typeof (res as { remove: () => void }).remove === 'function') {
+          removeCapListener = () => (res as { remove: () => void }).remove();
+        }
+      } catch {
+        // Ignore Capacitor App plugin listener error
+      }
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', triggerBackgroundPip);
+      removeCapListener?.();
+    };
+  }, []);
 
   const cycleAspectMode = useCallback(() => {
     setAspectMode((prev) => {
@@ -2004,26 +2168,32 @@ export function VideoPlayerModal({
     revealHud();
   }, [revealHud]);
 
-  const applyNativeBrightness = useCallback((val: number) => {
-    try {
-      const plugins = (
-        window as unknown as {
-          Capacitor?: {
-            Plugins?: Record<
-              string,
-              { setBrightness?: (opts: { brightness: number }) => Promise<void> }
-            >;
-          };
-        }
-      ).Capacitor?.Plugins;
-      const plugin = plugins?.ScreenBrightness;
-      if (plugin && typeof plugin.setBrightness === 'function') {
-        void plugin.setBrightness({ brightness: val });
-      }
-    } catch {
-      // Ignore if native plugin is unavailable
+  const applyBrightnessChange = useCallback((val: number | 'auto') => {
+    if (val === 'auto') {
+      setBrightnessAuto(true);
+      setBrightness(1);
+      setNativeScreenBrightness('auto');
+      return;
     }
+    const clamped = Math.max(0.2, Math.min(1, val));
+    setBrightnessAuto(false);
+    setBrightness(clamped);
+    setNativeScreenBrightness(clamped);
   }, []);
+
+  const applyVolumeChange = useCallback((val: number) => {
+    const clamped = Math.max(0, Math.min(1, val));
+    setVolumeLevel(clamped);
+    setIsMuted(clamped === 0);
+    void setNativeMediaVolume(clamped, videoRef.current);
+  }, []);
+
+  const isPortraitLayout =
+    !isFullscreen &&
+    !landscapeForced &&
+    !multiViewOpen &&
+    viewportSize.height > viewportSize.width &&
+    viewportSize.width < 900;
 
   const barsVisible =
     !isLocked &&
@@ -2032,7 +2202,8 @@ export function VideoPlayerModal({
       Boolean(errorMsg) ||
       tracksDialogOpen ||
       subSearchOpen ||
-      showChannelsDrawer);
+      showChannelsDrawer ||
+      showInfoOverlay);
 
   const filteredDrawerChannels = useMemo(() => {
     const q = drawerSearch.trim().toLowerCase();
@@ -2044,6 +2215,26 @@ export function VideoPlayerModal({
       )
       .slice(0, 150);
   }, [channelQueue, drawerSearch]);
+
+  const filteredMultiViewCandidates = useMemo(() => {
+    const q = multiViewSearch.trim().toLowerCase();
+    const list = q
+      ? channelQueue.filter(
+          (ch) =>
+            ch.name.toLowerCase().includes(q) || ch.categoryName.toLowerCase().includes(q)
+        )
+      : channelQueue;
+    return list.slice(0, 80);
+  }, [channelQueue, multiViewSearch]);
+
+  const handleOpenMultiView = useCallback(() => {
+    setMultiViewChannels((prev) => {
+      if (prev.some(Boolean)) return prev;
+      const others = channelQueue.filter((c) => c.id !== item.id);
+      return [others[0] || null, others[1] || null, others[2] || null];
+    });
+    setMultiViewOpen((o) => !o);
+  }, [channelQueue, item.id]);
 
   const handlePlayCatchupProgram = (epg: EpgListing) => {
     if (
@@ -2080,7 +2271,7 @@ export function VideoPlayerModal({
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isLocked || errorMsg || tracksDialogOpen || subSearchOpen || showChannelsDrawer) {
+    if (isLocked || errorMsg || tracksDialogOpen || subSearchOpen || showChannelsDrawer || multiViewOpen) {
       return;
     }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -2106,8 +2297,8 @@ export function VideoPlayerModal({
       isLeftEdge,
       gestureAxis: null,
       initialValue:
-        zone === 'left' ? brightness : (videoRef.current?.volume ?? volumeLevel),
-      stageHeight: Math.max(rect.height, 240),
+        zone === 'left' ? brightness : volumeLevel,
+      stageHeight: Math.max(rect.height, 220),
     };
   };
 
@@ -2130,7 +2321,7 @@ export function VideoPlayerModal({
         gestureStateRef.current = null;
         return;
       }
-      if (Math.abs(dy) < 15 || g.zone === 'center') return;
+      if (Math.abs(dy) < 14 || g.zone === 'center') return;
       g.gestureAxis = 'vertical';
       suppressNextStageClickRef.current = true;
       try {
@@ -2147,30 +2338,19 @@ export function VideoPlayerModal({
       gestureHudTimerRef.current = null;
     }
 
-    const sensitivity = Math.max(180, g.stageHeight * 0.55);
+    const sensitivity = Math.max(160, g.stageHeight * 0.55);
     const deltaRatio = -dy / sensitivity;
 
     if (g.zone === 'left') {
       const nextBrightness = Math.max(0.2, Math.min(1, g.initialValue + deltaRatio));
-      setBrightness(nextBrightness);
-      applyNativeBrightness(nextBrightness);
+      applyBrightnessChange(nextBrightness);
       setGestureHud({
         type: 'brightness',
         percent: Math.round(nextBrightness * 100),
       });
     } else if (g.zone === 'right') {
       const nextVol = Math.max(0, Math.min(1, g.initialValue + deltaRatio));
-      setVolumeLevel(nextVol);
-      const video = videoRef.current;
-      if (video) {
-        video.volume = nextVol;
-        if (nextVol > 0 && video.muted) {
-          video.muted = false;
-          setIsMuted(false);
-        } else if (nextVol === 0) {
-          setIsMuted(true);
-        }
-      }
+      applyVolumeChange(nextVol);
       setGestureHud({
         type: 'volume',
         percent: Math.round(nextVol * 100),
@@ -2186,7 +2366,7 @@ export function VideoPlayerModal({
     if (g.gestureAxis === 'vertical') {
       gestureHudTimerRef.current = window.setTimeout(() => {
         setGestureHud(null);
-      }, 750);
+      }, 850);
       window.setTimeout(() => {
         suppressNextStageClickRef.current = false;
       }, 100);
@@ -2242,10 +2422,148 @@ export function VideoPlayerModal({
     return rate ? `${dims}, ${rate}` : dims;
   }, [probeVideoTrack]);
 
+  const currentEpg = epgListings[0] || null;
+  const currentEpgProgress = useMemo(() => {
+    if (!currentEpg?.startTimestamp || !currentEpg?.stopTimestamp) return 0;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const total = currentEpg.stopTimestamp - currentEpg.startTimestamp;
+    if (total <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round(((nowSec - currentEpg.startTimestamp) / total) * 100)));
+  }, [currentEpg]);
+
+  const epgTimeFormat = (ts?: number, fallbackStr?: string): string => {
+    if (ts && Number.isFinite(ts) && ts > 0) {
+      const d = new Date(ts * 1000);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+    if (fallbackStr) {
+      const match = fallbackStr.match(/\b(\d{2}:\d{2})/);
+      if (match) return match[1];
+    }
+    return '';
+  };
+
+  const renderVideoStageOverlays = (compactPortrait: boolean) => (
+    <>
+      {/* Brightness Scrim Overlay */}
+      {brightness < 0.99 && (
+        <div
+          className="pointer-events-none absolute inset-0 bg-black transition-opacity duration-75"
+          style={{ opacity: Math.max(0, (1 - brightness) * 0.85) }}
+        />
+      )}
+
+      {videoDisabled && !errorMsg && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-slate-400">
+          <Volume2 className="h-9 w-9 text-blue-400 mb-2" />
+          <span className="text-xs sm:text-sm font-medium text-slate-300">Audio Only Mode</span>
+        </div>
+      )}
+
+      {/* Synced WebVTT / SRT Subtitle Overlay */}
+      {activeSubtitleText && !errorMsg && (
+        <div
+          className={`pointer-events-none absolute inset-x-4 z-10 flex justify-center transition-all duration-200 ${
+            compactPortrait
+              ? 'bottom-3'
+              : barsVisible
+                ? 'bottom-28 sm:bottom-32'
+                : 'bottom-6 sm:bottom-10'
+          }`}
+        >
+          <div
+            className={`max-w-3xl whitespace-pre-line rounded-xl bg-black/75 px-3.5 py-1.5 text-center font-medium leading-snug text-white shadow-lg ${
+              subSize === 'sm'
+                ? 'text-xs sm:text-sm'
+                : subSize === 'lg'
+                  ? 'text-lg sm:text-2xl'
+                  : 'text-sm sm:text-lg'
+            }`}
+          >
+            {activeSubtitleText}
+          </div>
+        </div>
+      )}
+
+      {/* Double-tap Seek Side Flash */}
+      {seekFlash && (
+        <div
+          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-xl bg-black/75 px-4 py-2 font-mono text-sm font-bold text-white backdrop-blur-md ${
+            seekFlash.side === 'left' ? 'left-6' : 'right-6'
+          }`}
+        >
+          {seekFlash.label}
+        </div>
+      )}
+
+      {/* Aspect Ratio / Screen Fit Badge */}
+      {aspectBadge && (
+        <div className="pointer-events-none absolute top-14 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-white/15 bg-black/80 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+          Screen Fit: {aspectBadge}
+        </div>
+      )}
+
+      {/* Vertical Brightness & Volume Swipe Gesture HUD */}
+      {gestureHud && (
+        <div
+          className={`pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/80 px-3 py-3.5 shadow-2xl backdrop-blur-md ${
+            gestureHud.type === 'brightness' ? 'left-4 sm:left-10' : 'right-4 sm:right-10'
+          }`}
+        >
+          {gestureHud.type === 'brightness' ? (
+            <Sun className="h-4 w-4 text-amber-300" />
+          ) : gestureHud.percent === 0 ? (
+            <VolumeX className="h-4 w-4 text-rose-400" />
+          ) : (
+            <Volume2 className="h-4 w-4 text-blue-400" />
+          )}
+          <div className="relative h-24 sm:h-32 w-1.5 overflow-hidden rounded-full bg-white/20">
+            <div
+              className={`absolute bottom-0 inset-x-0 rounded-full ${
+                gestureHud.type === 'brightness'
+                  ? 'bg-gradient-to-t from-amber-500 to-amber-300'
+                  : 'bg-gradient-to-t from-blue-600 to-cyan-400'
+              }`}
+              style={{ height: `${gestureHud.percent}%` }}
+            />
+          </div>
+          <span className="font-mono text-[11px] font-bold tabular-nums text-white">
+            {gestureHud.percent}%
+          </span>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {playerToast && (
+        <div
+          className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 rounded-xl border border-white/15 bg-[#10141F]/95 px-4 py-2 text-xs font-medium text-slate-200 shadow-xl ${
+            compactPortrait ? 'bottom-3' : barsVisible ? 'bottom-28' : 'bottom-8'
+          }`}
+        >
+          {playerToast}
+        </div>
+      )}
+
+      {/* Loading Spinner */}
+      {loading && !errorMsg && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/35">
+          <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/20 border-t-blue-500" />
+          <span className="mt-2.5 text-xs font-medium text-slate-300">
+            {streamMode === 'transcode'
+              ? 'Starting fast stream remux...'
+              : `Loading stream (${activeEngineLabel})...`}
+          </span>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-50 flex flex-col bg-black text-white select-none"
+      className={`fixed inset-0 z-50 flex flex-col text-white select-none ${
+        isPortraitLayout ? 'bg-[#090B10]' : 'bg-black'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={`Playing ${item.name}`}
@@ -2258,8 +2576,20 @@ export function VideoPlayerModal({
         className="hidden"
       />
 
+      {/* Native top status-bar safe area spacer in Portrait mode */}
+      {isPortraitLayout && Capacitor.isNativePlatform() && (
+        <div className="h-10 shrink-0 bg-black" />
+      )}
+
+      {/* Video Stage (16:9 top box in Portrait, Fullscreen in Landscape, 2x2 Grid in MultiView) */}
       <div
-        className="relative flex-1 flex items-center justify-center overflow-hidden bg-black touch-none"
+        className={
+          multiViewOpen
+            ? 'relative flex-1 bg-black overflow-hidden grid grid-cols-2 grid-rows-2 gap-1 p-1'
+            : isPortraitLayout
+              ? 'relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden bg-black touch-none'
+              : 'relative flex-1 flex items-center justify-center overflow-hidden bg-black touch-none'
+        }
         onMouseMove={() => {
           if (!isLocked && isPlaying) revealHud();
         }}
@@ -2269,283 +2599,342 @@ export function VideoPlayerModal({
         onPointerCancel={handleStagePointerEnd}
         onClick={handleVideoStageClick}
       >
-        <video
-          ref={videoRef}
-          preload="auto"
-          playsInline
-          onPlay={(e) => {
-            setIsPlaying(true);
-            if (e.currentTarget.readyState >= 2 || e.currentTarget.currentTime > 0) {
-              clearLoadingState();
-            }
-            if (videoRef.current && item.type !== 'live') {
-              videoRef.current.playbackRate = playbackRate;
-            }
-          }}
-          onPlaying={() => {
-            setIsPlaying(true);
-            clearLoadingState();
-          }}
-          onLoadedData={() => {
-            syncNativeVideoElementTracks();
-            if (videoRef.current && videoRef.current.readyState >= 2) {
-              clearLoadingState();
-            }
-          }}
-          onCanPlay={() => {
-            clearLoadingState();
-            syncNativeVideoElementTracks();
-            if (
-              item.type !== 'live' &&
-              !probedBackgroundRef.current &&
-              !shakaRef.current &&
-              !hlsRef.current
-            ) {
-              probedBackgroundRef.current = true;
-              void fetchStreamTracksMetadata(activeRawUrlRef.current);
-            }
-          }}
-          onCanPlayThrough={clearLoadingState}
-          onSeeked={(e) => {
-            const v = e.currentTarget;
-            if (!v.paused && v.readyState >= 2) {
-              clearLoadingState();
-            }
-          }}
-          onProgress={(e) => {
-            const v = e.currentTarget;
-            if (!v.paused && v.readyState >= 2 && v.currentTime > 0.05) {
-              clearLoadingState();
-            }
-            if (item.type === 'live' && v.seekable && v.seekable.length > 0) {
-              const start = v.seekable.start(0);
-              const end = v.seekable.end(v.seekable.length - 1);
-              if (Number.isFinite(start) && Number.isFinite(end) && end - start > 4) {
-                setLiveSeekableRange({ start, end });
-              }
-            }
-          }}
-          onPause={() => {
-            setIsPlaying(false);
-            setShowHud(true);
-          }}
-          onWaiting={(e) => {
-            const v = e.currentTarget;
-            if (!hasPlaybackStartedRef.current) {
-              setLoading(true);
-              return;
-            }
-            const startTime = v.currentTime;
-            const startFrames =
-              typeof v.getVideoPlaybackQuality === 'function'
-                ? v.getVideoPlaybackQuality().totalVideoFrames
-                : 0;
-            if (waitingTimerRef.current) {
-              window.clearTimeout(waitingTimerRef.current);
-            }
-            waitingTimerRef.current = window.setTimeout(() => {
-              waitingTimerRef.current = null;
-              const current = videoRef.current;
-              if (!current || current.paused || current.ended) return;
-              const currentFrames =
-                typeof current.getVideoPlaybackQuality === 'function'
-                  ? current.getVideoPlaybackQuality().totalVideoFrames
-                  : 0;
-              if (
-                current.readyState < 3 &&
-                current.currentTime === startTime &&
-                currentFrames === startFrames
-              ) {
-                setLoading(true);
-              }
-            }, 800);
-          }}
-          onTimeUpdate={(e) => {
-            const v = e.currentTarget;
-            if (v.currentTime > 0.05 || v.currentTime !== lastProgressTimeRef.current) {
-              lastProgressTimeRef.current = v.currentTime;
-              if (v.readyState >= 2 || v.currentTime > 0.05) {
+        <div
+          className={
+            multiViewOpen
+              ? 'relative h-full w-full flex items-center justify-center overflow-hidden rounded-lg border border-blue-500/60 bg-black'
+              : 'relative h-full w-full flex items-center justify-center overflow-hidden'
+          }
+        >
+          <video
+            ref={videoRef}
+            preload="auto"
+            playsInline
+            onPlay={(e) => {
+              userPausedRef.current = false;
+              setIsPlaying(true);
+              if (e.currentTarget.readyState >= 2 || e.currentTarget.currentTime > 0) {
                 clearLoadingState();
               }
-            }
-            setCurrentTime(v.currentTime);
-            if (Number.isFinite(v.duration)) {
-              setDuration(v.duration);
-            }
-            if (item.type === 'live' && v.seekable && v.seekable.length > 0) {
-              const start = v.seekable.start(0);
-              const end = v.seekable.end(v.seekable.length - 1);
-              if (Number.isFinite(start) && Number.isFinite(end) && end - start > 4) {
-                setLiveSeekableRange({ start, end });
+              if (videoRef.current && item.type !== 'live') {
+                videoRef.current.playbackRate = playbackRate;
               }
-            }
-            if (item.type !== 'live' && Math.floor(v.currentTime) % 5 === 0) {
-              const effectivePos =
-                streamMode === 'transcode' ? transcodeStartSec + v.currentTime : v.currentTime;
-              const effectiveDur =
-                streamMode === 'transcode' && transcodeDuration > 0
-                  ? transcodeDuration
-                  : v.duration || 0;
-              onProgressUpdate(item, effectivePos, effectiveDur, episodeLabel);
-            }
-          }}
-          onError={(e) => {
-            if (shakaRef.current || hlsRef.current || mpegtsRef.current) return;
-            const mediaCode = e.currentTarget.error?.code;
-            setLoading(false);
-            if (!useProxy && !triedProxyRef.current) {
-              triedProxyRef.current = true;
-              setUseProxy(true);
-              return;
-            }
-            const reason =
-              'Unable to decode or reach this stream URL. Try switching Engine, Proxy mode, or copying the stream URL.';
-            if (diagnoseRef.current) {
-              void diagnoseRef.current(reason, mediaCode);
-            } else {
-              setErrorMsg(reason);
-            }
-          }}
-          onVolumeChange={(e) => {
-            setVolumeLevel(e.currentTarget.volume);
-            setIsMuted(e.currentTarget.muted);
-          }}
-          style={{
-            filter: brightness < 0.99 ? `brightness(${brightness})` : undefined,
-            ...(aspectMode === '16:9'
-              ? {
-                  width: 'min(100vw, calc(100vh * 16 / 9))',
-                  height: 'min(100vh, calc(100vw * 9 / 16))',
+            }}
+            onPlaying={() => {
+              setIsPlaying(true);
+              clearLoadingState();
+            }}
+            onLoadedData={() => {
+              syncNativeVideoElementTracks();
+              if (videoRef.current && videoRef.current.readyState >= 2) {
+                clearLoadingState();
+              }
+            }}
+            onCanPlay={() => {
+              clearLoadingState();
+              syncNativeVideoElementTracks();
+              if (
+                item.type !== 'live' &&
+                !probedBackgroundRef.current &&
+                !shakaRef.current &&
+                !hlsRef.current
+              ) {
+                probedBackgroundRef.current = true;
+                void fetchStreamTracksMetadata(activeRawUrlRef.current);
+              }
+            }}
+            onCanPlayThrough={clearLoadingState}
+            onSeeked={(e) => {
+              const v = e.currentTarget;
+              if (!v.paused && v.readyState >= 2) {
+                clearLoadingState();
+              }
+            }}
+            onProgress={(e) => {
+              const v = e.currentTarget;
+              if (!v.paused && v.readyState >= 2 && v.currentTime > 0.05) {
+                clearLoadingState();
+              }
+              if (item.type === 'live' && v.seekable && v.seekable.length > 0) {
+                const start = v.seekable.start(0);
+                const end = v.seekable.end(v.seekable.length - 1);
+                if (Number.isFinite(start) && Number.isFinite(end) && end - start > 4) {
+                  setLiveSeekableRange({ start, end });
                 }
-              : aspectMode === '4:3'
-                ? {
-                    width: 'min(100vw, calc(100vh * 4 / 3))',
-                    height: 'min(100vh, calc(100vw * 3 / 4))',
-                  }
-                : undefined),
-          }}
-          className={`pointer-events-none z-0 transition-opacity duration-200 ${
-            videoDisabled ? 'opacity-0' : 'opacity-100'
-          } ${
-            aspectMode === 'fit'
-              ? 'h-full w-full object-contain'
-              : aspectMode === 'fill'
-                ? 'h-full w-full object-cover'
-                : aspectMode === 'stretch'
-                  ? 'h-full w-full object-fill'
-                  : 'object-fill'
-          }`}
-        />
-
-        {/* Brightness Scrim Overlay (guarantees dimming on hardware video layers) */}
-        {brightness < 0.99 && (
-          <div
-            className="pointer-events-none absolute inset-0 bg-black transition-opacity duration-75"
-            style={{ opacity: Math.max(0, (1 - brightness) * 0.85) }}
+              }
+            }}
+            onPause={() => {
+              if (document.hidden && !userPausedRef.current && videoRef.current) {
+                videoRef.current.play().catch(() => {});
+                return;
+              }
+              setIsPlaying(false);
+              setShowHud(true);
+            }}
+            onWaiting={(e) => {
+              const v = e.currentTarget;
+              if (!hasPlaybackStartedRef.current) {
+                setLoading(true);
+                return;
+              }
+              const startTime = v.currentTime;
+              const startFrames =
+                typeof v.getVideoPlaybackQuality === 'function'
+                  ? v.getVideoPlaybackQuality().totalVideoFrames
+                  : 0;
+              if (waitingTimerRef.current) {
+                window.clearTimeout(waitingTimerRef.current);
+              }
+              waitingTimerRef.current = window.setTimeout(() => {
+                waitingTimerRef.current = null;
+                const current = videoRef.current;
+                if (!current || current.paused || current.ended) return;
+                const currentFrames =
+                  typeof current.getVideoPlaybackQuality === 'function'
+                    ? current.getVideoPlaybackQuality().totalVideoFrames
+                    : 0;
+                if (
+                  current.readyState < 3 &&
+                  current.currentTime === startTime &&
+                  currentFrames === startFrames
+                ) {
+                  setLoading(true);
+                }
+              }, 800);
+            }}
+            onTimeUpdate={(e) => {
+              const v = e.currentTarget;
+              if (v.currentTime > 0.05 || v.currentTime !== lastProgressTimeRef.current) {
+                lastProgressTimeRef.current = v.currentTime;
+                if (v.readyState >= 2 || v.currentTime > 0.05) {
+                  clearLoadingState();
+                }
+              }
+              setCurrentTime(v.currentTime);
+              if (Number.isFinite(v.duration)) {
+                setDuration(v.duration);
+              }
+              if (item.type === 'live' && v.seekable && v.seekable.length > 0) {
+                const start = v.seekable.start(0);
+                const end = v.seekable.end(v.seekable.length - 1);
+                if (Number.isFinite(start) && Number.isFinite(end) && end - start > 4) {
+                  setLiveSeekableRange({ start, end });
+                }
+              }
+              if (item.type !== 'live' && Math.floor(v.currentTime) % 5 === 0) {
+                const effectivePos =
+                  streamMode === 'transcode' ? transcodeStartSec + v.currentTime : v.currentTime;
+                const effectiveDur =
+                  streamMode === 'transcode' && transcodeDuration > 0
+                    ? transcodeDuration
+                    : v.duration || 0;
+                onProgressUpdate(item, effectivePos, effectiveDur, episodeLabel);
+              }
+            }}
+            onError={(e) => {
+              if (shakaRef.current || hlsRef.current || mpegtsRef.current) return;
+              const mediaCode = e.currentTarget.error?.code;
+              setLoading(false);
+              if (!useProxy && !triedProxyRef.current) {
+                triedProxyRef.current = true;
+                setUseProxy(true);
+                return;
+              }
+              const reason =
+                'Unable to decode or reach this stream URL. Try switching Engine, Proxy mode, or copying the stream URL.';
+              if (diagnoseRef.current) {
+                void diagnoseRef.current(reason, mediaCode);
+              } else {
+                setErrorMsg(reason);
+              }
+            }}
+            onVolumeChange={(e) => {
+              setVolumeLevel(e.currentTarget.volume);
+              setIsMuted(e.currentTarget.muted);
+            }}
+            style={{
+              filter: brightness < 0.99 ? `brightness(${brightness})` : undefined,
+            }}
+            className={`pointer-events-none z-0 transition-opacity duration-200 ${
+              videoDisabled ? 'opacity-0' : 'opacity-100'
+            } ${
+              aspectMode === 'fit'
+                ? 'h-full w-full object-contain'
+                : aspectMode === 'fill'
+                  ? 'h-full w-full object-cover'
+                  : aspectMode === 'stretch'
+                    ? 'h-full w-full object-fill'
+                    : aspectMode === '16:9'
+                      ? 'w-full max-h-full aspect-video object-fill'
+                      : 'h-full max-w-full aspect-[4/3] object-fill'
+            }`}
           />
-        )}
 
-        {videoDisabled && !errorMsg && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-slate-400">
-            <Volume2 className="h-10 w-10 text-blue-400 mb-2" />
-            <span className="text-sm font-medium text-slate-300">Audio Only Mode</span>
-          </div>
-        )}
+          {renderVideoStageOverlays(isPortraitLayout || multiViewOpen)}
 
-        {/* Synced React WebVTT / SRT Subtitle Overlay */}
-        {activeSubtitleText && !errorMsg && (
-          <div
-            className={`pointer-events-none absolute inset-x-4 z-10 flex justify-center transition-all duration-200 ${
-              barsVisible ? 'bottom-28 sm:bottom-32' : 'bottom-6 sm:bottom-10'
-            }`}
-          >
+          {multiViewOpen && (
             <div
-              className={`max-w-3xl whitespace-pre-line rounded-xl bg-black/75 px-3.5 py-1.5 text-center font-medium leading-snug text-white shadow-lg ${
-                subSize === 'sm'
-                  ? 'text-xs sm:text-sm'
-                  : subSize === 'lg'
-                    ? 'text-lg sm:text-2xl'
-                    : 'text-sm sm:text-lg'
-              }`}
+              data-player-ui="true"
+              className="absolute top-2 left-2 right-2 z-20 flex items-center justify-between gap-2 pointer-events-none"
             >
-              {activeSubtitleText}
+              <span className="truncate rounded-md bg-black/75 px-2 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+                1 · {item.name}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMultiViewMuted((prev) => {
+                    const next = [...prev];
+                    next[0] = !next[0];
+                    if (videoRef.current) videoRef.current.muted = next[0];
+                    setIsMuted(next[0]);
+                    return next;
+                  });
+                }}
+                className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-lg bg-black/75 text-white hover:bg-blue-600"
+                aria-label="Toggle slot 1 audio"
+              >
+                {multiViewMuted[0] || isMuted ? (
+                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-blue-400" />
+                )}
+              </button>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* Double-tap Seek Side Flash Only */}
-        {seekFlash && (
-          <div
-            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-xl bg-black/75 px-4 py-2 font-mono text-sm font-bold text-white backdrop-blur-md ${
-              seekFlash.side === 'left' ? 'left-8' : 'right-8'
-            }`}
-          >
-            {seekFlash.label}
-          </div>
-        )}
-
-        {/* Aspect Ratio / Screen Fit Badge */}
-        {aspectBadge && (
-          <div className="pointer-events-none absolute top-20 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-white/15 bg-black/80 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
-            Screen Fit: {aspectBadge}
-          </div>
-        )}
-
-        {/* Vertical Brightness & Volume Swipe Gesture HUD */}
-        {gestureHud && (
-          <div
-            className={`pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 flex flex-col items-center gap-2.5 rounded-2xl border border-white/15 bg-black/80 px-3.5 py-4 shadow-2xl backdrop-blur-md ${
-              gestureHud.type === 'brightness' ? 'left-6 sm:left-12' : 'right-6 sm:right-12'
-            }`}
-          >
-            {gestureHud.type === 'brightness' ? (
-              <Sun className="h-5 w-5 text-amber-300" />
-            ) : gestureHud.percent === 0 ? (
-              <VolumeX className="h-5 w-5 text-rose-400" />
-            ) : (
-              <Volume2 className="h-5 w-5 text-blue-400" />
-            )}
-            <div className="relative h-32 w-2 overflow-hidden rounded-full bg-white/20">
+        {/* MultiView Tiles 2, 3, 4 */}
+        {multiViewOpen &&
+          [0, 1, 2].map((slotIdx) => {
+            const tileChannel = multiViewChannels[slotIdx];
+            const tileMuted = multiViewMuted[slotIdx + 1] ?? true;
+            return (
               <div
-                className={`absolute bottom-0 inset-x-0 rounded-full ${
-                  gestureHud.type === 'brightness'
-                    ? 'bg-gradient-to-t from-amber-500 to-amber-300'
-                    : 'bg-gradient-to-t from-blue-600 to-cyan-400'
-                }`}
-                style={{ height: `${gestureHud.percent}%` }}
-              />
-            </div>
-            <span className="font-mono text-xs font-bold tabular-nums text-white">
-              {gestureHud.percent}%
-            </span>
+                key={`mv-slot-${slotIdx}`}
+                data-player-ui="true"
+                onClick={(e) => e.stopPropagation()}
+                className="relative h-full w-full overflow-hidden rounded-lg border border-white/12 bg-[#0D1017] flex items-center justify-center"
+              >
+                {tileChannel ? (
+                  <>
+                    <MultiViewMiniPlayer
+                      channel={tileChannel}
+                      useProxy={useProxy}
+                      muted={tileMuted}
+                    />
+                    <div className="absolute top-2 left-2 right-2 z-20 flex items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setMultiViewPickerSlot(slotIdx)}
+                        className="truncate rounded-md bg-black/75 px-2 py-1 text-[11px] font-semibold text-white hover:bg-black"
+                      >
+                        {slotIdx + 2} · {tileChannel.name}
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMultiViewMuted((prev) => {
+                              const next = [...prev];
+                              next[slotIdx + 1] = !next[slotIdx + 1];
+                              return next;
+                            })
+                          }
+                          aria-label={`Mute screen ${slotIdx + 2}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-black/75 text-white hover:bg-blue-600"
+                        >
+                          {tileMuted ? (
+                            <VolumeX className="h-3.5 w-3.5 text-slate-300" />
+                          ) : (
+                            <Volume2 className="h-3.5 w-3.5 text-blue-400" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSwitchChannel(tileChannel);
+                            setMultiViewOpen(false);
+                          }}
+                          title="Focus full screen"
+                          aria-label="Focus channel"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-black/75 text-white hover:bg-blue-600"
+                        >
+                          <Maximize className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMultiViewPickerSlot(slotIdx)}
+                    className="flex flex-col items-center gap-1.5 rounded-xl border border-dashed border-white/20 px-4 py-3 text-xs font-semibold text-slate-300 hover:border-blue-400 hover:text-white"
+                  >
+                    <LayoutGrid className="h-5 w-5 text-blue-400" />
+                    <span>+ Add Screen {slotIdx + 2}</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+        {multiViewOpen && (
+          <div
+            data-player-ui="true"
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-3 left-1/2 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/15 bg-black/85 px-4 py-2 shadow-2xl backdrop-blur-md"
+          >
+            <button
+              type="button"
+              onClick={() => setMultiViewOpen(false)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-white hover:text-blue-300"
+            >
+              <X className="h-4 w-4 text-rose-400" />
+              <span>Exit MultiView</span>
+            </button>
           </div>
         )}
 
-        {/* Toast Notification */}
-        {playerToast && (
+        {/* Portrait Top Compact Controls on Video Container */}
+        {isPortraitLayout && !multiViewOpen && (
           <div
-            className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 rounded-xl border border-white/15 bg-[#10141F]/95 px-4 py-2 text-xs font-medium text-slate-200 shadow-xl ${
-              barsVisible ? 'bottom-28' : 'bottom-8'
+            data-player-ui="true"
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute top-0 inset-x-0 z-30 flex items-center justify-between px-3 pt-2.5 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-opacity duration-200 ${
+              barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
             }`}
           >
-            {playerToast}
-          </div>
-        )}
-
-        {/* Loading Spinner */}
-        {loading && !errorMsg && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/35">
-            <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-blue-500" />
-            <span className="mt-3 text-xs font-medium text-slate-300">
-              {streamMode === 'transcode'
-                ? 'Starting fast stream remux...'
-                : `Loading stream (${activeEngineLabel})...`}
-            </span>
+            <button
+              type="button"
+              onClick={stopPlayback}
+              aria-label="Back"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            <div className="flex items-center gap-1.5">
+              {item.type === 'live' && !catchupOverrideUrl && (
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[11px] font-bold text-rose-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+                  LIVE
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => openTracksDialog('video')}
+                aria-label="Player Settings"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         )}
 
         {/* Unlock Floating Button when Screen Locked */}
-        {isLocked && showUnlockHint && (
+        {!isPortraitLayout && isLocked && showUnlockHint && (
           <button
             type="button"
             data-player-ui="true"
@@ -2562,251 +2951,598 @@ export function VideoPlayerModal({
           </button>
         )}
 
-        {/* Top Player Overlay Bar */}
-        <div
-          data-player-ui="true"
-          onClick={(e) => e.stopPropagation()}
-          className={`absolute top-0 inset-x-0 z-50 flex items-center justify-between gap-2 bg-gradient-to-b from-black/95 via-black/65 to-transparent px-4 pt-3 pb-6 sm:px-6 transition-opacity duration-200 ${
-            barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={stopPlayback}
-              aria-label="Back"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white hover:bg-white/10"
+        {/* LANDSCAPE FULLSCREEN HUD OVERLAY (iMPlayer Style) */}
+        {!isPortraitLayout && !multiViewOpen && (
+          <>
+            {/* Top Bar */}
+            <div
+              data-player-ui="true"
+              onClick={(e) => e.stopPropagation()}
+              className={`absolute top-0 inset-x-0 z-40 flex items-center justify-between gap-2 bg-gradient-to-b from-black/90 via-black/60 to-transparent px-4 pt-3 pb-7 sm:px-6 transition-opacity duration-200 ${
+                barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
             >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={stopPlayback}
+                  aria-label="Back"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white hover:bg-white/10"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                {item.type === 'live' && !catchupOverrideUrl && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-400">
-                    <span className="h-2 w-2 rounded-full bg-rose-500" />
-                    LIVE
-                  </span>
-                )}
-                {catchupOverrideUrl && (
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                    CATCH-UP
-                  </span>
-                )}
-                <h2 className="truncate font-display text-base sm:text-lg font-bold text-white">
-                  {catchupTitle || item.name}
-                  {episodeLabel ? ` · ${episodeLabel}` : ''}
-                </h2>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    {item.type === 'live' && !catchupOverrideUrl && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-400">
+                        <span className="h-2 w-2 rounded-full bg-rose-500" />
+                        LIVE
+                      </span>
+                    )}
+                    {catchupOverrideUrl && (
+                      <span className="inline-flex items-center rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                        CATCH-UP
+                      </span>
+                    )}
+                    <h2 className="truncate font-display text-base sm:text-lg font-bold text-white">
+                      {catchupTitle || item.name}
+                      {episodeLabel ? ` · ${episodeLabel}` : ''}
+                    </h2>
+                  </div>
+                  <p className="truncate text-xs text-slate-300">
+                    {currentEpg
+                      ? `Now: ${currentEpg.title}${
+                          epgTimeFormat(currentEpg.startTimestamp, currentEpg.start)
+                            ? ` (${epgTimeFormat(currentEpg.startTimestamp, currentEpg.start)}–${epgTimeFormat(
+                                currentEpg.stopTimestamp,
+                                currentEpg.end
+                              )})`
+                            : ''
+                        }`
+                      : item.type === 'movie'
+                        ? `Movie${item.categoryName ? ` · ${item.categoryName}` : ''}`
+                        : item.type === 'series'
+                          ? `Series${item.categoryName ? ` · ${item.categoryName}` : ''}`
+                          : item.categoryName}
+                  </p>
+                </div>
               </div>
-              <p className="truncate text-xs text-slate-300">
-                {item.type === 'movie'
-                  ? 'Movie'
-                  : item.type === 'series'
-                    ? 'Series'
-                    : item.categoryName}
-                {item.type !== 'live' && item.categoryName ? ` · ${item.categoryName}` : ''}
-                {epgListings[0] ? ` · Now: ${epgListings[0].title}` : ''}
-              </p>
-            </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 overflow-x-auto no-scrollbar">
-            {item.type === 'live' && channelQueue.length > 0 && (
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowInfoOverlay((s) => !s)}
+                  title="Stream & Program Info"
+                  aria-label="Info"
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+                    showInfoOverlay
+                      ? 'bg-blue-600/35 text-blue-300'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <Info className="h-4 w-4" />
+                </button>
+
+                {onToggleFavorite && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleFavorite(item.id);
+                      showToast(isFavorite ? 'Removed from Favorites' : 'Added to Favorites');
+                    }}
+                    title="Toggle Favorite"
+                    aria-label="Favorite"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+                  >
+                    <Heart
+                      className={`h-4 w-4 ${
+                        isFavorite ? 'fill-rose-500 text-rose-500' : 'text-slate-200'
+                      }`}
+                    />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={cycleAspectMode}
+                  title="Aspect Ratio / Screen Fit"
+                  aria-label="Aspect Ratio"
+                  className="hidden sm:flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+                >
+                  <Scaling className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openTracksDialog('text')}
+                  title="Subtitles & Captions"
+                  aria-label="Subtitles"
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+                    subCues.length > 0 || activePlayerSub >= 0
+                      ? 'bg-blue-600/35 text-blue-300'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <Captions className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={togglePiP}
+                  title="Picture-in-Picture"
+                  aria-label="Picture in Picture"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+                >
+                  <PictureInPicture2 className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openTracksDialog('video')}
+                  title="Player Settings & Tracks"
+                  aria-label="Settings"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+                >
+                  <Settings className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={stopPlayback}
+                  aria-label="Close video player"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Left Side: Vertical Brightness Pill Slider with AUTO Toggle */}
+            <div
+              data-player-ui="true"
+              onClick={(e) => e.stopPropagation()}
+              className={`absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2 py-3 backdrop-blur-md transition-opacity duration-200 ${
+                barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              <Sun className="h-4 w-4 text-amber-300" />
+              <div
+                role="slider"
+                tabIndex={0}
+                aria-label="Screen Brightness"
+                aria-valuemin={20}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(brightness * 100)}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
+                  applyBrightnessChange(0.2 + Math.max(0, Math.min(1, ratio)) * 0.8);
+                  revealHud();
+                }}
+                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20"
+              >
+                <div
+                  className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-amber-500 to-amber-300"
+                  style={{ height: `${Math.round(((brightness - 0.2) / 0.8) * 100)}%` }}
+                />
+              </div>
               <button
                 type="button"
-                onClick={() => setShowChannelsDrawer((s) => !s)}
-                title="Open Channel & EPG Drawer"
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-blue-500/40 bg-blue-600/20 px-3 text-xs font-semibold text-blue-200 hover:bg-blue-600/35 whitespace-nowrap"
+                onClick={() => {
+                  applyBrightnessChange(brightnessAuto ? 0.8 : 'auto');
+                  revealHud();
+                }}
+                className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase ${
+                  brightnessAuto
+                    ? 'bg-amber-400 text-black'
+                    : 'bg-white/15 text-slate-200 hover:bg-white/25'
+                }`}
               >
-                <ListVideo className="h-4 w-4" />
-                <span>Channels</span>
+                AUTO
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={toggleEnginePreference}
-              title="Switch between Primary (Fast HLS/TS) and Secondary (Shaka/Remux Compat)"
-              className={`hidden md:inline-flex min-h-[36px] items-center justify-center rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                enginePref === 'secondary'
-                  ? 'border-emerald-500/50 bg-emerald-600/25 text-emerald-300'
-                  : 'border-blue-500/40 bg-blue-600/20 text-blue-200 hover:bg-blue-600/30'
-              }`}
-            >
-              {enginePref === 'primary' ? `Engine: ${activeEngineLabel}` : `Compat: ${activeEngineLabel}`}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openTracksDialog('audio')}
-              title="Audio Track"
-              aria-label="Select Audio Track"
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/8 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
-            >
-              <Volume2 className="h-4 w-4 text-blue-400" />
-              <span className="hidden sm:inline">Audio</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openTracksDialog('text')}
-              title="Subtitles & Captions"
-              aria-label="Subtitles and Captions"
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                subCues.length > 0 || activePlayerSub >= 0
-                  ? 'bg-blue-600/25 text-blue-300 border-blue-500/40'
-                  : 'border-white/15 bg-white/8 text-slate-200 hover:bg-white/15'
-              }`}
-            >
-              <Captions className="h-4 w-4" />
-              <span className="hidden sm:inline">Text</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openTracksDialog('video')}
-              title="Video Quality & Tracks"
-              aria-label="Track Settings"
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/8 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
-            >
-              <Sliders className="h-4 w-4 text-blue-400" />
-              <span className="hidden sm:inline">Quality</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCastToTv}
-              title="Cast to TV"
-              aria-label="Cast to TV"
-              className="hidden sm:flex h-9 w-9 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
-            >
-              <Cast className="h-4 w-4" />
-            </button>
-
-            {!Capacitor.isNativePlatform() && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    triedProxyRef.current = true;
-                    setUseProxy((p) => !p);
-                  }}
-                  title="Toggle Stream Proxy"
-                  className={`hidden md:inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    useProxy
-                      ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
-                      : 'border-white/15 bg-white/8 text-slate-300 hover:bg-white/15'
-                  }`}
-                >
-                  <Shield className="h-3.5 w-3.5" />
-                  <span>{useProxy ? 'Proxy' : 'Direct'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (streamMode === 'transcode') {
-                      setStreamMode('auto');
-                      showToast('Switched to Built-in ExoPlayer Engine');
-                    } else {
-                      setStreamMode('transcode');
-                      showToast('Switched to Built-in VLC Engine');
-                    }
-                  }}
-                  title="Toggle between Built-in ExoPlayer and Built-in VLC Engine"
-                  aria-label="Switch Built-in Engine"
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    streamMode === 'transcode'
-                      ? 'border-amber-500/60 bg-amber-500/25 text-amber-300'
-                      : 'border-blue-500/50 bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
-                  }`}
-                >
-                  <span>{streamMode === 'transcode' ? 'Built-in VLC' : 'ExoPlayer'}</span>
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={stopPlayback}
-              aria-label="Close video player"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom Player Overlay Bar */}
-        <div
-          data-player-ui="true"
-          onClick={(e) => e.stopPropagation()}
-          className={`absolute bottom-0 inset-x-0 z-50 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-4 pt-8 pb-3 sm:px-6 space-y-2.5 transition-opacity duration-200 ${
-            barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-          }`}
-        >
-          {item.type === 'live' && (liveSeekableRange || catchupOverrideUrl) && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-mono font-semibold text-slate-300 tabular-nums">
-                <span className="inline-flex items-center gap-1 text-amber-300">
-                  <History className="h-3 w-3" />
-                  <span>
-                    {catchupOverrideUrl
-                      ? 'Catch-Up Replay'
-                      : `Timeshift (${Math.round(
-                          Math.max(0, (liveSeekableRange?.end ?? currentTime) - currentTime)
-                        )}s behind live)`}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (catchupOverrideUrl) {
-                      setCatchupOverrideUrl(null);
-                      setCatchupTitle(null);
-                      setRetryToken((t) => t + 1);
-                    } else if (liveSeekableRange && videoRef.current) {
-                      videoRef.current.currentTime = Math.max(
-                        liveSeekableRange.start,
-                        liveSeekableRange.end - 1
-                      );
-                    }
-                  }}
-                  className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-500/35"
-                >
-                  GO LIVE
-                </button>
-              </div>
-              {liveSeekableRange && (
-                <input
-                  type="range"
-                  aria-label="Live Timeshift Seek"
-                  min={liveSeekableRange.start}
-                  max={liveSeekableRange.end}
-                  value={Math.min(
-                    liveSeekableRange.end,
-                    Math.max(liveSeekableRange.start, currentTime)
-                  )}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    if (videoRef.current) videoRef.current.currentTime = next;
-                    setCurrentTime(next);
-                    revealHud();
-                  }}
-                  className="w-full accent-amber-400 cursor-pointer h-1.5"
-                />
-              )}
             </div>
-          )}
 
-          {canSeekVod && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs font-mono font-semibold text-white tabular-nums">
-                <span>{formatTime(effectivePlaybackSec)}</span>
-                <span className="text-slate-400">
-                  {effectiveDurationSec > 0 ? formatTime(effectiveDurationSec) : '00:00'}
-                </span>
+            {/* Center Transport Controls: Prev, -10s, Play/Pause, +10s, Next */}
+            <div
+              data-player-ui="true"
+              onClick={(e) => e.stopPropagation()}
+              className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-40 flex items-center gap-3 sm:gap-5 transition-opacity duration-200 ${
+                barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={!hasPrev}
+                aria-label="Previous channel or episode"
+                onClick={() => {
+                  if (hasPrev) onSwitchChannel(channelQueue[currentIdx - 1]);
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 border border-white/15 text-white backdrop-blur-md hover:bg-white/20 disabled:opacity-35"
+              >
+                <SkipBack className="h-5 w-5" />
+              </button>
+
+              <button
+                type="button"
+                disabled={!canSeekVod && !liveSeekableRange}
+                aria-label="Rewind 10 seconds"
+                onClick={() => {
+                  if (canSeekVod) {
+                    seekBy(-10);
+                  } else if (liveSeekableRange && videoRef.current) {
+                    const next = Math.max(
+                      liveSeekableRange.start,
+                      videoRef.current.currentTime - 10
+                    );
+                    videoRef.current.currentTime = next;
+                    setCurrentTime(next);
+                  }
+                  revealHud();
+                }}
+                className="flex h-11 w-11 flex-col items-center justify-center rounded-full bg-black/55 border border-white/15 text-white backdrop-blur-md hover:bg-white/20 disabled:opacity-35"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span className="text-[9px] font-bold leading-none mt-0.5 tabular-nums">10</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                onClick={togglePlay}
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-600/90 border border-white/25 text-white shadow-2xl backdrop-blur-md hover:bg-blue-500 active:scale-95"
+              >
+                {isPlaying ? (
+                  <Pause className="h-7 w-7 fill-current" />
+                ) : (
+                  <Play className="h-7 w-7 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={!canSeekVod && !liveSeekableRange}
+                aria-label="Forward 10 seconds"
+                onClick={() => {
+                  if (canSeekVod) {
+                    seekBy(10);
+                  } else if (liveSeekableRange && videoRef.current) {
+                    const next = Math.min(
+                      liveSeekableRange.end,
+                      videoRef.current.currentTime + 10
+                    );
+                    videoRef.current.currentTime = next;
+                    setCurrentTime(next);
+                  }
+                  revealHud();
+                }}
+                className="flex h-11 w-11 flex-col items-center justify-center rounded-full bg-black/55 border border-white/15 text-white backdrop-blur-md hover:bg-white/20 disabled:opacity-35"
+              >
+                <RotateCw className="h-4 w-4" />
+                <span className="text-[9px] font-bold leading-none mt-0.5 tabular-nums">10</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!hasNext}
+                aria-label="Next channel or episode"
+                onClick={() => {
+                  if (hasNext) onSwitchChannel(channelQueue[currentIdx + 1]);
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 border border-white/15 text-white backdrop-blur-md hover:bg-white/20 disabled:opacity-35"
+              >
+                <SkipForward className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Stream / Program Info Popover */}
+            {showInfoOverlay && (
+              <div
+                data-player-ui="true"
+                onClick={(e) => e.stopPropagation()}
+                className="absolute top-16 right-4 sm:right-6 z-40 w-80 max-w-[85vw] rounded-2xl border border-white/15 bg-[#0E121B]/92 p-4 text-xs shadow-2xl backdrop-blur-xl space-y-2.5"
+              >
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="font-display text-sm font-bold text-white">Stream Details</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowInfoOverlay(false)}
+                    className="p-1 text-slate-400 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="space-y-1.5 text-slate-300">
+                  <p>
+                    <span className="text-slate-400">Title:</span> {catchupTitle || item.name}
+                  </p>
+                  <p>
+                    <span className="text-slate-400">Engine:</span> {activeEngineLabel} ({enginePref === 'primary' ? 'Primary' : 'Compat'})
+                  </p>
+                  {probeVideoLabel && (
+                    <p>
+                      <span className="text-slate-400">Video:</span> {probeVideoLabel}
+                    </p>
+                  )}
+                  <p>
+                    <span className="text-slate-400">Screen Fit:</span>{' '}
+                    {ASPECT_MODES.find((m) => m.id === aspectMode)?.label}
+                  </p>
+                  {currentEpg && (
+                    <p className="pt-1 text-slate-200 border-t border-white/10">
+                      <span className="text-blue-400 font-semibold">Now:</span> {currentEpg.title}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleEnginePreference();
+                      setShowInfoOverlay(false);
+                    }}
+                    className="rounded-lg border border-blue-500/40 bg-blue-600/20 px-2.5 py-1.5 text-[11px] font-semibold text-blue-200 hover:bg-blue-600/35"
+                  >
+                    Switch Engine
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCastToTv()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/15"
+                  >
+                    <Cast className="h-3 w-3" />
+                    <span>Cast</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => launchExternalVlc(activeRawUrlRef.current || item.streamUrl)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-orange-500/40 bg-orange-600/20 px-2.5 py-1.5 text-[11px] font-semibold text-orange-200 hover:bg-orange-600/30"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>VLC</span>
+                  </button>
+                </div>
               </div>
+            )}
+
+            {/* Bottom Bar */}
+            <div
+              data-player-ui="true"
+              onClick={(e) => e.stopPropagation()}
+              className={`absolute bottom-0 inset-x-0 z-40 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-4 pt-8 pb-3.5 sm:px-6 space-y-2.5 transition-opacity duration-200 ${
+                barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              {/* Live Timeshift / EPG Progress / VOD Seek Bar */}
+              {item.type === 'live' && (liveSeekableRange || catchupOverrideUrl) ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-mono font-semibold text-slate-300 tabular-nums">
+                    <span className="inline-flex items-center gap-1 text-amber-300">
+                      <History className="h-3 w-3" />
+                      <span>
+                        {catchupOverrideUrl
+                          ? 'Catch-Up Replay'
+                          : `Timeshift (${Math.round(
+                              Math.max(0, (liveSeekableRange?.end ?? currentTime) - currentTime)
+                            )}s behind live)`}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (catchupOverrideUrl) {
+                          setCatchupOverrideUrl(null);
+                          setCatchupTitle(null);
+                          setRetryToken((t) => t + 1);
+                        } else if (liveSeekableRange && videoRef.current) {
+                          videoRef.current.currentTime = Math.max(
+                            liveSeekableRange.start,
+                            liveSeekableRange.end - 1
+                          );
+                        }
+                      }}
+                      className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-500/35"
+                    >
+                      GO LIVE
+                    </button>
+                  </div>
+                  {liveSeekableRange && (
+                    <input
+                      type="range"
+                      aria-label="Live Timeshift Seek"
+                      min={liveSeekableRange.start}
+                      max={liveSeekableRange.end}
+                      value={Math.min(
+                        liveSeekableRange.end,
+                        Math.max(liveSeekableRange.start, currentTime)
+                      )}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        if (videoRef.current) videoRef.current.currentTime = next;
+                        setCurrentTime(next);
+                        revealHud();
+                      }}
+                      className="w-full accent-amber-400 cursor-pointer h-1.5"
+                    />
+                  )}
+                </div>
+              ) : item.type === 'live' && currentEpg ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-300 tabular-nums">
+                    <span className="truncate pr-3 text-slate-200">{currentEpg.title}</span>
+                    <span className="shrink-0 text-slate-400">
+                      {epgTimeFormat(currentEpg.startTimestamp, currentEpg.start)} –{' '}
+                      {epgTimeFormat(currentEpg.stopTimestamp, currentEpg.end)}
+                    </span>
+                  </div>
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full bg-blue-500"
+                      style={{ width: `${currentEpgProgress}%` }}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {canSeekVod && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs font-mono font-semibold text-white tabular-nums">
+                    <span>{formatTime(effectivePlaybackSec)}</span>
+                    <span className="text-slate-400">
+                      {effectiveDurationSec > 0 ? formatTime(effectiveDurationSec) : '00:00'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Seek position"
+                    min={0}
+                    max={effectiveDurationSec > 0 ? effectiveDurationSec : 100}
+                    value={
+                      effectiveDurationSec > 0
+                        ? Math.min(effectiveDurationSec, effectivePlaybackSec)
+                        : 0
+                    }
+                    disabled={effectiveDurationSec <= 0}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (streamMode === 'transcode') {
+                        setTranscodeStartSec(Math.floor(next));
+                        setCurrentTime(0);
+                      } else {
+                        if (videoRef.current) videoRef.current.currentTime = next;
+                        setCurrentTime(next);
+                      }
+                      revealHud();
+                    }}
+                    className="w-full accent-blue-500 cursor-pointer h-1.5"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Lock Screen"
+                    title="Lock player controls"
+                    onClick={() => {
+                      setIsLocked(true);
+                      setShowUnlockHint(true);
+                      if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);
+                      lockHintTimerRef.current = window.setTimeout(
+                        () => setShowUnlockHint(false),
+                        2200
+                      );
+                    }}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                  >
+                    <Lock className="h-4 w-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={isMuted ? 'Unmute' : 'Mute'}
+                    onClick={toggleMute}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                  >
+                    {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={cycleAspectMode}
+                    title="Cycle Screen Fit / Aspect Ratio"
+                    aria-label="Screen Fit"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-slate-200 hover:bg-white/20 whitespace-nowrap"
+                  >
+                    <Scaling className="h-4 w-4 text-blue-400" />
+                    <span>{ASPECT_MODES.find((m) => m.id === aspectMode)?.shortLabel ?? 'Fit'}</span>
+                  </button>
+
+                  {canSeekVod && (
+                    <>
+                      <select
+                        aria-label="Playback Speed"
+                        value={playbackRate}
+                        onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                        className="min-h-[40px] rounded-xl border border-white/15 bg-[#121620] px-2 text-xs font-semibold text-white focus:outline-none tabular-nums"
+                      >
+                        {SPEED_OPTIONS.map((spd) => (
+                          <option key={spd} value={spd}>
+                            {spd}x
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setSubSearchOpen(true)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-blue-300 hover:bg-white/20 whitespace-nowrap"
+                      >
+                        <Captions className="h-4 w-4" />
+                        <span>Subtitles</span>
+                      </button>
+                    </>
+                  )}
+
+                  {previousChannel && previousChannel.id !== item.id && (
+                    <button
+                      type="button"
+                      onClick={() => onSwitchChannel(previousChannel)}
+                      title={`Recall ${previousChannel.name}`}
+                      className="hidden md:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-medium text-slate-200 hover:bg-white/20"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-blue-400" />
+                      <span>Last Ch</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                    onClick={toggleFullscreen}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                  >
+                    {isFullscreen ? (
+                      <Minimize className="h-4 w-4" />
+                    ) : (
+                      <Maximize className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Bottom-Right iMPlayer Quick Action Pills: Open MultiView & More Channels */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleOpenMultiView}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-white/15 bg-white/12 px-3.5 text-xs font-semibold text-white backdrop-blur-md hover:bg-white/20 whitespace-nowrap"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5 text-blue-400" />
+                    <span>Open MultiView</span>
+                  </button>
+                  {channelQueue.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowChannelsDrawer((s) => !s)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-blue-500/40 bg-blue-600/25 px-3.5 text-xs font-semibold text-blue-100 backdrop-blur-md hover:bg-blue-600/40 whitespace-nowrap"
+                    >
+                      <ListVideo className="h-3.5 w-3.5" />
+                      <span>More Channels</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* PORTRAIT MODE SPLIT-VIEW: Control Toolbar + Channel/Movie Info + Live EPG Schedule */}
+      {isPortraitLayout && !multiViewOpen && (
+        <div className="flex-1 min-h-0 flex flex-col bg-[#090B10]">
+          {/* VOD Seek Bar or Live Timeshift Bar */}
+          {canSeekVod && (
+            <div className="border-b border-white/8 bg-[#0D1017] px-4 pt-2.5 pb-2 space-y-1">
               <input
                 type="range"
                 aria-label="Seek position"
@@ -2827,48 +3563,74 @@ export function VideoPlayerModal({
                     if (videoRef.current) videoRef.current.currentTime = next;
                     setCurrentTime(next);
                   }
-                  revealHud();
                 }}
                 className="w-full accent-blue-500 cursor-pointer h-1.5"
               />
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 tabular-nums">
+                <span>{formatTime(effectivePlaybackSec)}</span>
+                <span>{effectiveDurationSec > 0 ? formatTime(effectiveDurationSec) : '00:00'}</span>
+              </div>
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {settings.showQuickZapBar && hasPrev && (
+          {item.type === 'live' && (liveSeekableRange || catchupOverrideUrl) && (
+            <div className="border-b border-white/8 bg-[#0D1017] px-4 py-2 space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-mono text-amber-300 tabular-nums">
+                <span>
+                  {catchupOverrideUrl
+                    ? 'Catch-Up Replay'
+                    : `Timeshift (${Math.round(
+                        Math.max(0, (liveSeekableRange?.end ?? currentTime) - currentTime)
+                      )}s behind live)`}
+                </span>
                 <button
                   type="button"
-                  aria-label="Previous channel"
-                  onClick={() => onSwitchChannel(channelQueue[currentIdx - 1])}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
-                >
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-              )}
-
-              {canSeekVod && (
-                <button
-                  type="button"
-                  aria-label="Rewind 10 seconds"
-                  title="Rewind 10s"
                   onClick={() => {
-                    seekBy(-10);
-                    revealHud();
+                    if (catchupOverrideUrl) {
+                      setCatchupOverrideUrl(null);
+                      setCatchupTitle(null);
+                      setRetryToken((t) => t + 1);
+                    } else if (liveSeekableRange && videoRef.current) {
+                      videoRef.current.currentTime = Math.max(
+                        liveSeekableRange.start,
+                        liveSeekableRange.end - 1
+                      );
+                    }
                   }}
-                  className="inline-flex h-10 min-w-[44px] items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 text-xs font-semibold text-slate-100 hover:bg-white/20 active:scale-95"
+                  className="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>10</span>
+                  GO LIVE
                 </button>
+              </div>
+              {liveSeekableRange && (
+                <input
+                  type="range"
+                  aria-label="Live Timeshift Seek"
+                  min={liveSeekableRange.start}
+                  max={liveSeekableRange.end}
+                  value={Math.min(
+                    liveSeekableRange.end,
+                    Math.max(liveSeekableRange.start, currentTime)
+                  )}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (videoRef.current) videoRef.current.currentTime = next;
+                    setCurrentTime(next);
+                  }}
+                  className="w-full accent-amber-400 cursor-pointer h-1.5"
+                />
               )}
+            </div>
+          )}
 
+          {/* Sleek Control Toolbar */}
+          <div className="flex items-center justify-between gap-1 border-b border-white/10 bg-[#0F131C] px-3 py-2">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-                title={isPlaying ? 'Pause' : 'Play'}
                 onClick={togglePlay}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 active:scale-95"
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 active:scale-95"
               >
                 {isPlaying ? (
                   <Pause className="h-4 w-4 fill-current" />
@@ -2877,161 +3639,345 @@ export function VideoPlayerModal({
                 )}
               </button>
 
-              <button
-                type="button"
-                aria-label="Stop"
-                title="Stop playback"
-                onClick={stopPlayback}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-rose-300 hover:bg-rose-500/25 hover:text-rose-200 active:scale-95"
-              >
-                <Square className="h-3.5 w-3.5 fill-current" />
-              </button>
-
               {canSeekVod && (
                 <>
                   <button
                     type="button"
-                    aria-label="Forward 10 seconds"
-                    title="Forward 10s"
-                    onClick={() => {
-                      seekBy(10);
-                      revealHud();
-                    }}
-                    className="inline-flex h-10 min-w-[44px] items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 text-xs font-semibold text-slate-100 hover:bg-white/20 active:scale-95"
+                    onClick={() => seekBy(-10)}
+                    aria-label="Rewind 10s"
+                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
                   >
-                    <span>10</span>
-                    <RotateCw className="h-3.5 w-3.5" />
+                    <RotateCcw className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
-                    aria-label="Forward 30 seconds"
-                    title="Skip 30s"
-                    onClick={() => {
-                      seekBy(30);
-                      revealHud();
-                    }}
-                    className="hidden sm:inline-flex h-10 min-w-[44px] items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 text-xs font-semibold text-slate-100 hover:bg-white/20 active:scale-95"
+                    onClick={() => seekBy(10)}
+                    aria-label="Forward 10s"
+                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
                   >
-                    <span>+30s</span>
+                    <RotateCw className="h-4 w-4" />
                   </button>
                 </>
               )}
 
-              {settings.showQuickZapBar && hasNext && (
-                <button
-                  type="button"
-                  aria-label="Next channel"
-                  onClick={() => onSwitchChannel(channelQueue[currentIdx + 1])}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
-                >
-                  <ChevronRight className="h-5 w-5" />
-                </button>
-              )}
-
-              {settings.showQuickZapBar &&
-                previousChannel &&
-                previousChannel.id !== item.id && (
-                  <button
-                    type="button"
-                    onClick={() => onSwitchChannel(previousChannel)}
-                    title={`Recall ${previousChannel.name}`}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-medium text-slate-200 hover:bg-white/20"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 text-blue-400" />
-                    <span className="hidden sm:inline">Last Ch</span>
-                  </button>
-                )}
-
               <button
                 type="button"
-                aria-label={isMuted ? 'Unmute' : 'Mute'}
                 onClick={toggleMute}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                aria-label={isMuted ? 'Unmute' : 'Mute'}
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
               >
-                {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                {isMuted ? (
+                  <VolumeX className="h-4 w-4 text-rose-400" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-blue-400" />
+                )}
               </button>
-            </div>
-
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                aria-label="Lock Screen"
-                title="Lock player controls"
-                onClick={() => {
-                  setIsLocked(true);
-                  setShowUnlockHint(true);
-                  if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);
-                  lockHintTimerRef.current = window.setTimeout(
-                    () => setShowUnlockHint(false),
-                    2200
-                  );
-                }}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
-              >
-                <Lock className="h-4 w-4" />
-              </button>
-
-              {canSeekVod && (
-                <select
-                  aria-label="Playback Speed"
-                  value={playbackRate}
-                  onChange={(e) => setPlaybackRate(Number(e.target.value))}
-                  className="min-h-[38px] rounded-xl border border-white/15 bg-[#121620] px-2 text-xs font-semibold text-white focus:outline-none tabular-nums"
-                >
-                  {SPEED_OPTIONS.map((spd) => (
-                    <option key={spd} value={spd}>
-                      {spd}x
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {canSeekVod && (
-                <button
-                  type="button"
-                  onClick={() => setSubSearchOpen(true)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 text-xs font-semibold text-blue-400 hover:bg-white/15 whitespace-nowrap"
-                >
-                  <Captions className="h-4 w-4" />
-                  <span>Search Subtitles</span>
-                </button>
-              )}
 
               <button
                 type="button"
                 onClick={cycleAspectMode}
-                title="Cycle Screen Fit / Aspect Ratio"
-                aria-label="Screen Fit"
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-2.5 sm:px-3 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
+                aria-label="Aspect Ratio"
+                className="flex h-11 px-2.5 items-center justify-center gap-1 rounded-xl bg-white/8 text-xs font-semibold text-slate-200 hover:bg-white/15"
               >
-                <Scaling className="h-3.5 w-3.5 text-blue-400" />
+                <Scaling className="h-4 w-4 text-blue-400" />
                 <span>{ASPECT_MODES.find((m) => m.id === aspectMode)?.shortLabel ?? 'Fit'}</span>
               </button>
+            </div>
 
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                aria-label="Picture in Picture"
                 onClick={togglePiP}
-                className="hidden sm:flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                aria-label="Picture in Picture"
+                title="Picture-in-Picture"
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
               >
                 <PictureInPicture2 className="h-4 w-4" />
               </button>
 
               <button
                 type="button"
-                aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                onClick={toggleFullscreen}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                onClick={handleOpenMultiView}
+                aria-label="MultiView"
+                title="Open MultiView"
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
               >
-                {isFullscreen ? (
-                  <Minimize className="h-4 w-4" />
-                ) : (
-                  <Maximize className="h-4 w-4" />
-                )}
+                <LayoutGrid className="h-4 w-4 text-blue-400" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openTracksDialog('text')}
+                aria-label="Subtitles and Tracks"
+                title="Audio & Subtitles"
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+              >
+                <Captions className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                aria-label="Rotate to Landscape Fullscreen"
+                title="Landscape Fullscreen"
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-300 hover:bg-blue-600/35"
+              >
+                <Maximize className="h-4 w-4" />
               </button>
             </div>
           </div>
+
+          {/* Scrollable Channel / Movie Identity + Current Program + Live EPG List */}
+          <div className="flex-1 overflow-y-auto px-4 py-4 pb-10 space-y-4">
+            {/* Channel / Movie Header Card */}
+            <div className="flex items-start gap-3.5 rounded-2xl border border-white/8 bg-[#11151F] p-3.5">
+              <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#171C28]">
+                <MediaArtwork
+                  src={item.logo || item.backdrop}
+                  alt={item.name}
+                  type={item.type}
+                  className="h-full w-full"
+                  imgClassName="h-full w-full object-contain p-1"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-base font-bold text-white leading-snug">
+                  {catchupTitle || item.name}
+                  {episodeLabel ? ` · ${episodeLabel}` : ''}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {item.categoryName}
+                  {item.year ? ` · ${item.year}` : ''}
+                  {item.rating ? ` · ★ ${item.rating}` : ''}
+                  {` · ${activeEngineLabel}`}
+                </p>
+                {currentEpg && (
+                  <p className="mt-1.5 text-xs font-medium text-blue-300">
+                    Now: {currentEpg.title}
+                  </p>
+                )}
+              </div>
+              {onToggleFavorite && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleFavorite(item.id);
+                    showToast(isFavorite ? 'Removed from Favorites' : 'Added to Favorites');
+                  }}
+                  aria-label="Toggle Favorite"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#161B28] hover:bg-[#1E2436]"
+                >
+                  <Heart
+                    className={`h-4 w-4 ${
+                      isFavorite ? 'fill-rose-500 text-rose-500' : 'text-slate-300'
+                    }`}
+                  />
+                </button>
+              )}
+            </div>
+
+            {/* Quick Channel Zap / Actions */}
+            <div className="flex flex-wrap items-center gap-2">
+              {hasPrev && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchChannel(channelQueue[currentIdx - 1])}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#131823] px-3.5 text-xs font-semibold text-slate-200 hover:bg-[#1A2130]"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>Previous</span>
+                </button>
+              )}
+              {hasNext && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchChannel(channelQueue[currentIdx + 1])}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#131823] px-3.5 text-xs font-semibold text-slate-200 hover:bg-[#1A2130]"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              )}
+              {channelQueue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowChannelsDrawer(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-blue-500/35 bg-blue-600/18 px-3.5 text-xs font-semibold text-blue-200 hover:bg-blue-600/30"
+                >
+                  <ListVideo className="h-4 w-4" />
+                  <span>Channels ({channelQueue.length})</span>
+                </button>
+              )}
+              {canSeekVod && (
+                <button
+                  type="button"
+                  onClick={() => setSubSearchOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#131823] px-3.5 text-xs font-semibold text-blue-300 hover:bg-[#1A2130]"
+                >
+                  <Captions className="h-4 w-4" />
+                  <span>Search Subtitles</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => launchExternalVlc(activeRawUrlRef.current || item.streamUrl)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-orange-500/30 bg-orange-500/12 px-3.5 text-xs font-semibold text-orange-200 hover:bg-orange-500/20"
+              >
+                <ExternalLink className="h-4 w-4" />
+                <span>Open in VLC</span>
+              </button>
+            </div>
+
+            {/* Current Program Progress OR VOD Synopsis */}
+            {item.type === 'live' ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-sm font-bold text-white">
+                    Live EPG Schedule
+                  </h3>
+                  {item.tvArchive && (
+                    <span className="text-[11px] font-semibold text-amber-300">
+                      Catch-Up Available
+                    </span>
+                  )}
+                </div>
+
+                {epgListings.length > 0 ? (
+                  <div className="space-y-2">
+                    {epgListings.map((epg, idx) => {
+                      const startStr = epgTimeFormat(epg.startTimestamp, epg.start);
+                      const endStr = epgTimeFormat(epg.stopTimestamp, epg.end);
+                      const isCurrent = idx === 0;
+                      return (
+                        <div
+                          key={`${epg.id}-${idx}`}
+                          className={`rounded-2xl border p-3.5 ${
+                            isCurrent
+                              ? 'border-blue-500/40 bg-blue-600/10'
+                              : 'border-white/8 bg-[#11151F]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
+                                <span className={isCurrent ? 'font-bold text-blue-300' : 'text-slate-400'}>
+                                  {startStr && endStr ? `${startStr} – ${endStr}` : isCurrent ? 'Live Now' : 'Upcoming'}
+                                </span>
+                                {isCurrent && (
+                                  <span className="text-[10px] font-bold uppercase text-emerald-400">
+                                    On Air
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 text-sm font-semibold text-white">
+                                {epg.title}
+                              </p>
+                              {epg.description && (
+                                <p className="mt-1 text-xs text-slate-400 line-clamp-2 leading-relaxed">
+                                  {epg.description}
+                                </p>
+                              )}
+                            </div>
+
+                            {item.tvArchive && epg.startTimestamp && (
+                              <button
+                                type="button"
+                                onClick={() => handlePlayCatchupProgram(epg)}
+                                className="shrink-0 min-h-[36px] rounded-xl border border-amber-500/40 bg-amber-500/18 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
+                              >
+                                Replay
+                              </button>
+                            )}
+                          </div>
+
+                          {isCurrent && currentEpgProgress > 0 && (
+                            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                              <div
+                                className="h-full rounded-full bg-blue-500"
+                                style={{ width: `${currentEpgProgress}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-white/8 bg-[#11151F] px-4 py-6 text-center text-xs text-slate-400">
+                    No EPG program listings reported by this portal for {item.name}.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-white/8 bg-[#11151F] p-4 space-y-2">
+                <h3 className="font-display text-sm font-bold text-white">Overview</h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {item.plot || 'Tap Settings or Audio/Text above to configure audio tracks, screen fit, and online subtitles.'}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
+      )}
+
+      {/* MultiView Channel Picker Modal */}
+      {multiViewPickerSlot !== null && (
+        <div
+          data-player-ui="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setMultiViewPickerSlot(null);
+          }}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden rounded-3xl border border-white/12 bg-[#11151F] text-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <span className="font-display text-sm font-bold">
+                Choose Channel for Screen {multiViewPickerSlot + 2}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMultiViewPickerSlot(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-3 border-b border-white/10">
+              <input
+                type="search"
+                value={multiViewSearch}
+                onChange={(e) => setMultiViewSearch(e.target.value)}
+                placeholder="Search channels..."
+                className="w-full min-h-[40px] rounded-xl border border-white/12 bg-black/40 px-3 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {filteredMultiViewCandidates.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    setMultiViewChannels((prev) => {
+                      const next = [...prev];
+                      next[multiViewPickerSlot] = ch;
+                      return next;
+                    });
+                    setMultiViewPickerSlot(null);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs hover:bg-white/10"
+                >
+                  <span className="truncate font-semibold text-white">{ch.name}</span>
+                  <span className="shrink-0 text-[10px] text-slate-400">{ch.categoryName}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Stage Overlay Container for Error, Channels Drawer, Tracks & Subtitle Search */}
+      <div className="pointer-events-none fixed inset-0 z-50">
 
         {/* Error Overlay */}
         {errorMsg && (
@@ -3716,6 +4662,82 @@ export function VideoPlayerModal({
         )}
       </div>
     </div>
+  );
+}
+
+function MultiViewMiniPlayer({
+  channel,
+  useProxy,
+  muted,
+}: {
+  channel: MediaItem;
+  useProxy: boolean;
+  muted: boolean;
+}) {
+  const miniRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const video = miniRef.current;
+    if (!video) return;
+    let hls: Hls | null = null;
+    let tsPlayer: mpegts.Player | null = null;
+    const rawUrl = channel.streamUrl;
+    const playable = buildPlayableUrl(rawUrl, useProxy);
+    const lower = rawUrl.split('?')[0].toLowerCase();
+
+    if (lower.endsWith('.ts') && mpegts.getFeatureList().mseLivePlayback) {
+      tsPlayer = mpegts.createPlayer(
+        { type: 'mpegts', isLive: true, url: playable },
+        { enableStashBuffer: true, stashInitialSize: 64 }
+      );
+      tsPlayer.attachMediaElement(video);
+      tsPlayer.load();
+      video.play().catch(() => {});
+    } else if (Hls.isSupported() && (lower.includes('.m3u8') || channel.type === 'live')) {
+      const hlsUrl = lower.endsWith('.ts') ? playable : buildPlayableUrl(rewriteStreamExtension(rawUrl, 'm3u8'), useProxy);
+      hls = new Hls({ lowLatencyMode: true, maxBufferLength: 10 });
+      hls.loadSource(hlsUrl);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.play().catch(() => {});
+      });
+    } else {
+      video.src = playable;
+      video.play().catch(() => {});
+    }
+
+    return () => {
+      if (hls) {
+        try {
+          hls.destroy();
+        } catch {
+          // Ignore cleanup
+        }
+      }
+      if (tsPlayer) {
+        try {
+          tsPlayer.destroy();
+        } catch {
+          // Ignore cleanup
+        }
+      }
+    };
+  }, [channel.streamUrl, channel.type, useProxy]);
+
+  useEffect(() => {
+    if (miniRef.current) {
+      miniRef.current.muted = muted;
+    }
+  }, [muted]);
+
+  return (
+    <video
+      ref={miniRef}
+      autoPlay
+      playsInline
+      muted={muted}
+      className="h-full w-full object-cover"
+    />
   );
 }
 

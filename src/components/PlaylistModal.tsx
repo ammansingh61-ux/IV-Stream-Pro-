@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
+  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   Eye,
@@ -8,6 +9,7 @@ import {
   FileText,
   Globe,
   Loader2,
+  MoreVertical,
   Pencil,
   RefreshCw,
   Server,
@@ -17,10 +19,16 @@ import {
 } from 'lucide-react';
 import {
   connectXtreamPortal,
+  fetchXtreamAccountInfo,
   fetchXtreamAllStreams,
   parseM3USource,
 } from '../services/iptvService';
-import type { MediaItem, PlaylistProfile } from '../types/iptv';
+import type {
+  MediaItem,
+  PlaylistProfile,
+  XtreamServerInfo,
+  XtreamUserInfo,
+} from '../types/iptv';
 
 type ModalTab = 'xtream' | 'm3u_url' | 'm3u_file' | 'manage';
 
@@ -49,6 +57,7 @@ interface PlaylistModalProps {
     content: string;
     useProxy: boolean;
   }) => void;
+  onForceUpdatePlaylist?: (playlist: PlaylistProfile) => void;
   onSwitchPlaylist: (playlistId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   onToggleProxy: (playlistId: string) => void;
@@ -67,6 +76,19 @@ function formatExpiry(exp?: string): string {
   });
 }
 
+function formatLastUpdated(ts?: number): string {
+  if (!ts || !Number.isFinite(ts) || ts <= 0) return 'Not synced yet';
+  const d = new Date(ts);
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const hh = p2(d.getHours());
+  const mm = p2(d.getMinutes());
+  const ss = p2(d.getSeconds());
+  const dd = p2(d.getDate());
+  const mo = p2(d.getMonth() + 1);
+  const yyyy = d.getFullYear();
+  return `Last updated at ${hh}:${mm}:${ss} ${dd}/${mo}/${yyyy}`;
+}
+
 export function PlaylistModal({
   initialTab,
   playlists,
@@ -77,6 +99,7 @@ export function PlaylistModal({
   onStartXtreamConnect,
   onStartM3uUrlConnect,
   onStartM3uFileConnect,
+  onForceUpdatePlaylist,
   onSwitchPlaylist,
   onDeletePlaylist,
   onToggleProxy,
@@ -110,6 +133,13 @@ export function PlaylistModal({
 
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [actionSheetPlaylistId, setActionSheetPlaylistId] = useState<string | null>(null);
+  const [subscriptionModalPlaylist, setSubscriptionModalPlaylist] =
+    useState<PlaylistProfile | null>(null);
+  const [subscriptionLoading, setSubscriptionLoading] = useState(false);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
+  const [subscriptionAccount, setSubscriptionAccount] = useState<XtreamUserInfo | null>(null);
+  const [subscriptionServer, setSubscriptionServer] = useState<XtreamServerInfo | null>(null);
 
   // Edit playlist state
   const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
@@ -204,6 +234,35 @@ export function PlaylistModal({
       useProxy: fileProxy,
     });
     onClose();
+  };
+
+  const openSubscriptionInfo = async (pl: PlaylistProfile) => {
+    setActionSheetPlaylistId(null);
+    setConfirmDeleteId(null);
+    setSubscriptionModalPlaylist(pl);
+    setSubscriptionAccount(pl.accountInfo || null);
+    setSubscriptionServer(pl.serverInfo || null);
+    setSubscriptionError(null);
+
+    if (pl.sourceType === 'xtream' && pl.serverUrl && pl.username && pl.password) {
+      setSubscriptionLoading(true);
+      try {
+        const res = await fetchXtreamAccountInfo(pl);
+        setSubscriptionAccount(res.accountInfo);
+        setSubscriptionServer(res.serverInfo);
+        onPlaylistUpdated({
+          ...pl,
+          accountInfo: res.accountInfo,
+          serverInfo: res.serverInfo,
+        });
+      } catch (err) {
+        setSubscriptionError(
+          err instanceof Error ? err.message : 'Could not fetch live subscription info.'
+        );
+      } finally {
+        setSubscriptionLoading(false);
+      }
+    }
   };
 
   const handleRefreshPlaylist = async (pl: PlaylistProfile) => {
@@ -923,119 +982,80 @@ export function PlaylistModal({
             <div className="space-y-3">
               {playlists.map((pl) => {
                 const isActive = pl.id === activePlaylistId;
-                const isRefreshing = refreshingId === pl.id;
+                const typeCode =
+                  pl.sourceType === 'xtream'
+                    ? 'API'
+                    : pl.sourceType === 'starter'
+                      ? 'DEMO'
+                      : 'M3U';
+                const subtitleText =
+                  pl.sourceType === 'xtream'
+                    ? `Username: ${pl.username || 'N/A'}`
+                    : pl.sourceType === 'm3u_url'
+                      ? 'Source: M3U URL'
+                      : pl.sourceType === 'm3u_file'
+                        ? 'Source: Local File'
+                        : 'Source: Starter Feed';
+
                 return (
                   <div
                     key={pl.id}
-                    className={`rounded-2xl border p-4 transition-colors ${
+                    onClick={() => {
+                      if (!isActive) {
+                        onSwitchPlaylist(pl.id);
+                      }
+                      onClose();
+                    }}
+                    className={`cursor-pointer rounded-2xl border p-4 transition-colors ${
                       isActive
-                        ? 'border-blue-500/50 bg-blue-500/8'
-                        : 'border-white/8 bg-[#11151F]'
+                        ? 'border-blue-500/50 bg-[#121928]'
+                        : 'border-white/8 bg-[#121620] hover:border-white/20'
                     }`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <h3 className="truncate font-display text-base font-bold text-white">
-                            {pl.name}
-                          </h3>
-                          {isActive && (
-                            <span className="inline-flex items-center rounded-md border border-blue-500/40 bg-blue-500/20 px-2 py-0.5 text-[11px] font-semibold text-blue-300">
-                              Active
-                            </span>
-                          )}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                        <div
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border font-mono text-xs font-bold tracking-wider ${
+                            pl.sourceType === 'xtream'
+                              ? 'border-blue-500/35 bg-blue-600/18 text-blue-300'
+                              : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                          }`}
+                        >
+                          {typeCode}
                         </div>
-                        <p className="mt-0.5 text-xs text-slate-400 font-mono tabular-nums">
-                          {pl.counts.live} Live · {pl.counts.movie} Movies · {pl.counts.series} Series ·{' '}
-                          {pl.categories.length} Categories
-                        </p>
-                        {pl.accountInfo && (
-                          <p className="mt-1 text-xs text-slate-400 font-mono tabular-nums">
-                            Status: {pl.accountInfo.status} · Exp:{' '}
-                            {formatExpiry(pl.accountInfo.expDate)} · Cons:{' '}
-                            {pl.accountInfo.activeCons || '0'}/
-                            {pl.accountInfo.maxConnections || '1'}
-                          </p>
-                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <h3 className="truncate font-display text-base font-bold text-white">
+                              {pl.name}
+                            </h3>
+                            {isActive && (
+                              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-slate-400">{subtitleText}</p>
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {!isActive && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSwitchPlaylist(pl.id);
-                              onClose();
-                            }}
-                            className="min-h-[36px] rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500"
-                          >
-                            Use
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onToggleProxy(pl.id)}
-                          className="min-h-[36px] rounded-lg border border-white/10 bg-[#161B28] px-3 text-xs font-medium text-slate-200 hover:bg-[#1E2436]"
-                        >
-                          Proxy: {pl.useProxy ? 'On' : 'Off'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => startEditingPlaylist(pl)}
-                          aria-label={`Edit ${pl.name}`}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/10 bg-[#161B28] px-3 text-xs font-medium text-slate-200 hover:bg-[#1E2436]"
-                        >
-                          <Pencil className="h-3.5 w-3.5 text-blue-400" />
-                          <span>Edit</span>
-                        </button>
-                        {(pl.sourceType === 'm3u_url' || pl.sourceType === 'xtream') && (
-                          <button
-                            type="button"
-                            disabled={isRefreshing}
-                            onClick={() => handleRefreshPlaylist(pl)}
-                            aria-label="Refresh playlist"
-                            title="Refresh / Sync playlist"
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/10 bg-[#161B28] px-3 text-xs font-medium text-slate-200 hover:bg-[#1E2436] disabled:opacity-50"
-                          >
-                            <RefreshCw
-                              className={`h-3.5 w-3.5 text-emerald-400 ${isRefreshing ? 'animate-spin' : ''}`}
-                            />
-                            <span>Sync</span>
-                          </button>
-                        )}
-                        {(pl.sourceType !== 'starter' || playlists.length > 1) &&
-                          (confirmDeleteId === pl.id ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onDeletePlaylist(pl.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="min-h-[36px] rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500"
-                              >
-                                Confirm Delete
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="min-h-[36px] rounded-lg border border-white/10 bg-[#161B28] px-2.5 text-xs font-medium text-slate-300 hover:bg-[#1E2436]"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(pl.id)}
-                              aria-label={`Delete ${pl.name}`}
-                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/12 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/25"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span>Delete</span>
-                            </button>
-                          ))}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteId(null);
+                          setActionSheetPlaylistId(pl.id);
+                        }}
+                        aria-label={`Playlist options for ${pl.name}`}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white"
+                      >
+                        <MoreVertical className="h-5 w-5" />
+                      </button>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-2.5 text-[11px] font-mono text-slate-400 tabular-nums">
+                      <span>{formatLastUpdated(pl.lastSynced)}</span>
+                      <span>
+                        {pl.counts.live} Live · {pl.counts.movie} Movies · {pl.counts.series} Series
+                      </span>
                     </div>
                   </div>
                 );
@@ -1044,6 +1064,262 @@ export function PlaylistModal({
           )}
         </div>
       </div>
+
+      {/* Bottom-Sheet Action Drawer on Three-Dots Tap */}
+      {(() => {
+        const sheetPlaylist = actionSheetPlaylistId
+          ? playlists.find((p) => p.id === actionSheetPlaylistId) || null
+          : null;
+        if (!sheetPlaylist) return null;
+        const canSync =
+          sheetPlaylist.sourceType === 'xtream' || sheetPlaylist.sourceType === 'm3u_url';
+        const canRemove = sheetPlaylist.sourceType !== 'starter' || playlists.length > 1;
+        const isRefreshing = refreshingId === sheetPlaylist.id;
+
+        return (
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setActionSheetPlaylistId(null);
+                setConfirmDeleteId(null);
+              }
+            }}
+            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm sm:p-4"
+          >
+            <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-white/12 bg-[#131722] px-5 pt-4 pb-8 shadow-2xl">
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/15 sm:hidden" />
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
+                <div className="min-w-0">
+                  <h3 className="truncate font-display text-base font-bold text-white">
+                    {sheetPlaylist.name}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {sheetPlaylist.sourceType === 'xtream'
+                      ? `Xtream API · ${sheetPlaylist.username || ''}`
+                      : sheetPlaylist.sourceType === 'm3u_url'
+                        ? 'M3U Playlist URL'
+                        : 'Local M3U Playlist'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionSheetPlaylistId(null);
+                    setConfirmDeleteId(null);
+                  }}
+                  aria-label="Close actions"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="mt-2 space-y-1">
+                {canSync && (
+                  <button
+                    type="button"
+                    disabled={isRefreshing}
+                    onClick={() => {
+                      setActionSheetPlaylistId(null);
+                      if (onForceUpdatePlaylist) {
+                        onForceUpdatePlaylist(sheetPlaylist);
+                        onClose();
+                      } else {
+                        void handleRefreshPlaylist(sheetPlaylist);
+                      }
+                    }}
+                    className="flex w-full min-h-[48px] items-center gap-3.5 rounded-xl px-3.5 text-left text-sm font-semibold text-white hover:bg-white/8 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 text-blue-400 ${isRefreshing ? 'animate-spin' : ''}`}
+                    />
+                    <span>Force Update</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionSheetPlaylistId(null);
+                    setConfirmDeleteId(null);
+                    startEditingPlaylist(sheetPlaylist);
+                  }}
+                  className="flex w-full min-h-[48px] items-center gap-3.5 rounded-xl px-3.5 text-left text-sm font-semibold text-white hover:bg-white/8"
+                >
+                  <Pencil className="h-4 w-4 text-slate-300" />
+                  <span>Edit Playlist</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void openSubscriptionInfo(sheetPlaylist)}
+                  className="flex w-full min-h-[48px] items-center gap-3.5 rounded-xl px-3.5 text-left text-sm font-semibold text-white hover:bg-white/8"
+                >
+                  <AlertCircle className="h-4 w-4 text-emerald-400" />
+                  <span>Subscription Info</span>
+                </button>
+
+                {canRemove && (
+                  <div className="mt-2 border-t border-white/10 pt-2">
+                    {confirmDeleteId === sheetPlaylist.id ? (
+                      <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 space-y-2.5">
+                        <p className="text-xs font-medium text-rose-200">
+                          Remove &ldquo;{sheetPlaylist.name}&rdquo; and delete all its cached channels, movies, and series?
+                        </p>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="min-h-[38px] rounded-lg border border-white/15 bg-white/5 px-3 text-xs font-semibold text-slate-300 hover:bg-white/10"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeletePlaylist(sheetPlaylist.id);
+                              setConfirmDeleteId(null);
+                              setActionSheetPlaylistId(null);
+                            }}
+                            className="min-h-[38px] rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-500"
+                          >
+                            Confirm Remove
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(sheetPlaylist.id)}
+                        className="flex w-full min-h-[48px] items-center gap-3.5 rounded-xl px-3.5 text-left text-sm font-semibold text-rose-400 hover:bg-rose-500/12"
+                      >
+                        <Trash2 className="h-4 w-4 text-rose-400" />
+                        <span>Remove Playlist</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Subscription Info Popup */}
+      {subscriptionModalPlaylist && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSubscriptionModalPlaylist(null);
+          }}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-white/12 bg-[#121620] p-5 text-white shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-white">
+                  Subscription Info
+                </h3>
+                <p className="text-xs text-slate-400">{subscriptionModalPlaylist.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubscriptionModalPlaylist(null)}
+                aria-label="Close subscription info"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {subscriptionLoading && (
+              <div className="flex items-center gap-2 rounded-xl border border-blue-500/30 bg-blue-500/10 px-3.5 py-2.5 text-xs text-blue-300">
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                <span>Refreshing account details from Xtream server...</span>
+              </div>
+            )}
+
+            {subscriptionError && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                {subscriptionError}
+              </div>
+            )}
+
+            {subscriptionAccount ? (
+              <div className="divide-y divide-white/8 rounded-2xl border border-white/10 bg-[#0D1017] text-xs">
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-slate-400">Status</span>
+                  <span
+                    className={`font-semibold ${
+                      subscriptionAccount.status.toLowerCase() === 'active'
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {subscriptionAccount.status}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-slate-400">Username</span>
+                  <span className="font-mono text-white">{subscriptionAccount.username}</span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-slate-400">Expiration Date</span>
+                  <span className="font-mono tabular-nums text-white">
+                    {formatExpiry(subscriptionAccount.expDate)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-slate-400">Connections</span>
+                  <span className="font-mono tabular-nums text-white">
+                    {subscriptionAccount.activeCons || '0'} /{' '}
+                    {subscriptionAccount.maxConnections || '1'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-slate-400">Account Created</span>
+                  <span className="font-mono tabular-nums text-white">
+                    {subscriptionAccount.createdAt
+                      ? formatExpiry(subscriptionAccount.createdAt)
+                      : 'N/A'}
+                  </span>
+                </div>
+                {subscriptionServer?.timezone && (
+                  <div className="flex items-center justify-between px-4 py-3">
+                    <span className="text-slate-400">Server Timezone</span>
+                    <span className="font-mono text-slate-300">
+                      {subscriptionServer.timezone}
+                    </span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-white/10 bg-[#0D1017] p-4 text-xs text-slate-300 space-y-1.5">
+                <p>
+                  <span className="text-slate-400">Playlist Type:</span>{' '}
+                  {subscriptionModalPlaylist.sourceType.toUpperCase()}
+                </p>
+                <p>
+                  <span className="text-slate-400">Items Loaded:</span>{' '}
+                  {subscriptionModalPlaylist.counts.live} Live ·{' '}
+                  {subscriptionModalPlaylist.counts.movie} Movies ·{' '}
+                  {subscriptionModalPlaylist.counts.series} Series
+                </p>
+                <p className="text-slate-400 pt-1">
+                  Subscription expiration &amp; connection limits are only provided by Xtream Codes API portals.
+                </p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSubscriptionModalPlaylist(null)}
+              className="w-full min-h-[44px] rounded-xl bg-blue-600 text-sm font-semibold text-white hover:bg-blue-500"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

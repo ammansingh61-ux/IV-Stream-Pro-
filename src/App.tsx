@@ -28,6 +28,7 @@ import {
   parseM3USource,
   savePlaylistCategoriesToCache,
   savePlaylistItemsToCache,
+  savePlaylistSectionBatched,
 } from './services/iptvService';
 import { launchExternalVlc } from './utils/m3uParser';
 import type {
@@ -527,7 +528,7 @@ export default function App() {
         if (controller.signal.aborted) return;
 
         await Promise.all([
-          savePlaylistItemsToCache(liveProfile.id, liveItems),
+          savePlaylistSectionBatched(liveProfile.id, 'live', liveItems),
           savePlaylistCategoriesToCache(liveProfile.id, liveProfile.categories),
         ]);
         setPlaylists((prev) => [liveProfile, ...prev]);
@@ -568,10 +569,7 @@ export default function App() {
           },
         };
 
-        await Promise.all([
-          savePlaylistItemsToCache(profileAfterMovies.id, itemsAfterMovies),
-          savePlaylistCategoriesToCache(profileAfterMovies.id, catsAfterMovies),
-        ]);
+        await savePlaylistCategoriesToCache(profileAfterMovies.id, catsAfterMovies);
         setPlaylists((prev) =>
           prev.map((p) => (p.id === profileAfterMovies.id ? profileAfterMovies : p))
         );
@@ -611,7 +609,7 @@ export default function App() {
         };
 
         await Promise.all([
-          savePlaylistItemsToCache(finalProfile.id, fullItems),
+          savePlaylistSectionBatched(finalProfile.id, 'series', seriesStep.seriesItems),
           savePlaylistCategoriesToCache(finalProfile.id, fullCategories),
         ]);
         setPlaylists((prev) =>
@@ -636,6 +634,182 @@ export default function App() {
           stage: '',
           percent: 0,
           error: err instanceof Error ? err.message : 'Failed to connect to Xtream server.',
+        });
+      } finally {
+        if (syncAbortRef.current === controller) {
+          syncAbortRef.current = null;
+        }
+      }
+    })();
+  };
+
+  const handleForceUpdatePlaylist = (targetPlaylist: PlaylistProfile) => {
+    if (targetPlaylist.sourceType === 'starter' || targetPlaylist.sourceType === 'm3u_file') {
+      return;
+    }
+
+    clearSyncDoneTimer();
+    syncAbortRef.current?.abort();
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+
+    setSyncStatus({ stage: `Updating ${targetPlaylist.name}...`, percent: 4 });
+
+    void (async () => {
+      try {
+        if (targetPlaylist.sourceType === 'm3u_url' && targetPlaylist.m3uUrl) {
+          const parsed = await parseM3USource(
+            { url: targetPlaylist.m3uUrl, playlistId: targetPlaylist.id },
+            controller.signal,
+            ({ percent, stage }) => {
+              if (!controller.signal.aborted) {
+                setSyncStatus({ stage, percent });
+              }
+            }
+          );
+          if (controller.signal.aborted) return;
+
+          const updatedProfile: PlaylistProfile = {
+            ...targetPlaylist,
+            lastSynced: Date.now(),
+            categories: parsed.categories,
+            counts: parsed.counts,
+          };
+          await handlePlaylistUpdated(updatedProfile, parsed.items);
+          showPlaylistReadyToast();
+          return;
+        }
+
+        if (
+          targetPlaylist.sourceType === 'xtream' &&
+          targetPlaylist.serverUrl &&
+          targetPlaylist.username &&
+          targetPlaylist.password
+        ) {
+          const { profile: liveProfile, liveItems } = await connectXtreamLiveFirst(
+            {
+              playlistId: targetPlaylist.id,
+              name: targetPlaylist.name,
+              serverUrl: targetPlaylist.serverUrl,
+              username: targetPlaylist.username,
+              password: targetPlaylist.password,
+              useProxy: Capacitor.isNativePlatform() ? false : targetPlaylist.useProxy,
+            },
+            controller.signal,
+            ({ percent, stage }) => {
+              if (!controller.signal.aborted) {
+                setSyncStatus({ stage, percent });
+              }
+            }
+          );
+          if (controller.signal.aborted) return;
+
+          await Promise.all([
+            savePlaylistSectionBatched(targetPlaylist.id, 'live', liveItems),
+            savePlaylistCategoriesToCache(targetPlaylist.id, liveProfile.categories),
+          ]);
+          setPlaylists((prev) =>
+            prev.map((p) => (p.id === targetPlaylist.id ? liveProfile : p))
+          );
+          if (activePlaylistIdRef.current === targetPlaylist.id) {
+            setItems(liveItems);
+          }
+
+          const moviesStep = await fetchXtreamMoviesStep(
+            liveProfile,
+            controller.signal,
+            ({ percent, stage }) => {
+              if (!controller.signal.aborted) {
+                setSyncStatus({ stage, percent });
+              }
+            }
+          );
+          if (controller.signal.aborted) return;
+
+          const liveCategories = liveProfile.categories.filter((c) => c.type === 'live');
+          const seriesFallbackCats = liveProfile.categories.filter((c) => c.type === 'series');
+          const itemsAfterMovies = [...liveItems, ...moviesStep.movieItems];
+          const catsAfterMovies = [
+            ...liveCategories,
+            ...moviesStep.movieCategories,
+            ...seriesFallbackCats,
+          ];
+          const profileAfterMovies: PlaylistProfile = {
+            ...liveProfile,
+            categories: catsAfterMovies,
+            lastSynced: Date.now(),
+            counts: {
+              live: liveItems.length,
+              movie: moviesStep.movieItems.length,
+              series: targetPlaylist.counts.series,
+              sports: itemsAfterMovies.filter((i) => i.isSports).length,
+            },
+          };
+
+          await savePlaylistCategoriesToCache(targetPlaylist.id, catsAfterMovies);
+          setPlaylists((prev) =>
+            prev.map((p) => (p.id === targetPlaylist.id ? profileAfterMovies : p))
+          );
+          if (activePlaylistIdRef.current === targetPlaylist.id) {
+            setItems(itemsAfterMovies);
+          }
+
+          const seriesStep = await fetchXtreamSeriesStep(
+            profileAfterMovies,
+            controller.signal,
+            ({ percent, stage }) => {
+              if (!controller.signal.aborted) {
+                setSyncStatus({ stage, percent });
+              }
+            }
+          );
+          if (controller.signal.aborted) return;
+
+          const fullItems = [...itemsAfterMovies, ...seriesStep.seriesItems];
+          const fullCategories = [
+            ...liveCategories,
+            ...moviesStep.movieCategories,
+            ...seriesStep.seriesCategories,
+          ];
+          const finalProfile: PlaylistProfile = {
+            ...profileAfterMovies,
+            categories: fullCategories,
+            lastSynced: Date.now(),
+            counts: {
+              live: liveItems.length,
+              movie: moviesStep.movieItems.length,
+              series: seriesStep.seriesItems.length,
+              sports: fullItems.filter((i) => i.isSports).length,
+            },
+          };
+
+          await Promise.all([
+            savePlaylistSectionBatched(targetPlaylist.id, 'series', seriesStep.seriesItems),
+            savePlaylistCategoriesToCache(targetPlaylist.id, fullCategories),
+          ]);
+          setPlaylists((prev) =>
+            prev.map((p) => (p.id === targetPlaylist.id ? finalProfile : p))
+          );
+          if (activePlaylistIdRef.current === targetPlaylist.id) {
+            setItems(fullItems);
+          }
+
+          if (moviesStep.error && moviesStep.movieItems.length === 0) {
+            setSyncStatus({
+              stage: '',
+              percent: 0,
+              error: `Live TV updated (${liveItems.length}), but Movies failed: ${moviesStep.error}`,
+            });
+          } else {
+            showPlaylistReadyToast();
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setSyncStatus({
+          stage: '',
+          percent: 0,
+          error: err instanceof Error ? err.message : 'Failed to update playlist.',
         });
       } finally {
         if (syncAbortRef.current === controller) {
@@ -1065,6 +1239,7 @@ export default function App() {
             setSelectedCategoryId('all');
           }}
           onDeletePlaylist={handleDeletePlaylist}
+          onForceUpdatePlaylist={handleForceUpdatePlaylist}
           onToggleProxy={handleToggleProxy}
           defaultProxyEnabled={settings.defaultProxyEnabled}
         />
@@ -1105,6 +1280,8 @@ export default function App() {
           episodeLabel={playingState.episodeLabel}
           playlist={activePlaylist}
           settings={settings}
+          isFavorite={favorites.has(playingState.item.id)}
+          onToggleFavorite={handleToggleFavorite}
           initialProgressSeconds={playingState.initialProgressSeconds}
           initialStreamMode={playingState.initialStreamMode}
           previousChannel={previousChannel}

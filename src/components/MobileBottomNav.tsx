@@ -24,8 +24,8 @@ export function MobileBottomNav({ activeTab, onSelectTab }: MobileBottomNavProps
   return (
     <nav
       aria-label="Mobile Navigation"
-      className={`md:hidden fixed bottom-2 inset-x-3 z-40 rounded-2xl border border-white/10 bg-[#101218]/92 backdrop-blur-lg shadow-2xl shadow-black/70 ${
-        isNative ? 'pb-14' : ''
+      className={`md:hidden fixed z-40 border border-white/10 bg-[#101218]/95 backdrop-blur-lg shadow-2xl shadow-black/70 ${
+        isNative ? 'bottom-0 inset-x-0 rounded-t-2xl pb-14' : 'bottom-2 inset-x-3 rounded-2xl'
       }`}
     >
       <div className="grid grid-cols-5 items-center h-14 px-1">

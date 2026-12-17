@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ChevronRight,
   EyeOff,
+  Loader2,
   Pin,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Star,
   Tv,
+  X,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -34,6 +38,12 @@ interface MediaCatalogViewProps {
   onSelectMovie: (item: MediaItem) => void;
   onSelectSeries: (item: MediaItem) => void;
   onOpenConnectModal: (initialTab?: 'xtream' | 'm3u_url' | 'm3u_file' | 'manage') => void;
+  movieSyncLoading?: boolean;
+  loadingMovieCategoryId?: string | null;
+  movieSyncStatusText?: string | null;
+  movieSyncError?: string | null;
+  onSyncMovies?: () => void;
+  onDismissMovieSyncError?: () => void;
 }
 
 const PAGE_SIZE = 60;
@@ -53,6 +63,12 @@ export function MediaCatalogView({
   onSelectMovie,
   onSelectSeries,
   onOpenConnectModal,
+  movieSyncLoading = false,
+  loadingMovieCategoryId = null,
+  movieSyncStatusText = null,
+  movieSyncError = null,
+  onSyncMovies,
+  onDismissMovieSyncError,
 }: MediaCatalogViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [categorySearch, setCategorySearch] = useState('');
@@ -336,6 +352,80 @@ export function MediaCatalogView({
         </div>
       </div>
 
+      {/* Slim Movies Sync & Status Bar */}
+      {mode === 'movies' && (
+        <div className="mt-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0E1119] px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-slate-300 min-w-0">
+              <span className="font-mono font-semibold tabular-nums text-white">
+                {modeCategories.length.toLocaleString()}
+              </span>
+              <span>Categories</span>
+              <span aria-hidden="true" className="text-slate-600">
+                •
+              </span>
+              <span className="font-mono font-semibold tabular-nums text-white">
+                {modeItems.length.toLocaleString()}
+              </span>
+              <span>Movies</span>
+              {movieSyncStatusText && (
+                <>
+                  <span aria-hidden="true" className="text-slate-600">
+                    ·
+                  </span>
+                  <span className="truncate text-sky-300 font-medium">{movieSyncStatusText}</span>
+                </>
+              )}
+            </div>
+            {activePlaylist.sourceType === 'xtream' && onSyncMovies && (
+              <button
+                type="button"
+                disabled={movieSyncLoading}
+                onClick={onSyncMovies}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25 disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    movieSyncLoading || loadingMovieCategoryId ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>{movieSyncLoading ? 'Syncing Movies...' : 'Sync Movies'}</span>
+              </button>
+            )}
+          </div>
+
+          {movieSyncError && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-[#190F14] px-4 py-2.5 text-xs text-rose-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span className="break-words">{movieSyncError}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onSyncMovies && (
+                  <button
+                    type="button"
+                    onClick={onSyncMovies}
+                    className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/40"
+                  >
+                    Retry
+                  </button>
+                )}
+                {onDismissMovieSyncError && (
+                  <button
+                    type="button"
+                    onClick={onDismissMovieSyncError}
+                    aria-label="Dismiss movie sync error"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-300 hover:bg-white/10"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main Split Layout: Category Sidebar + Media Grid/List */}
       <div className="mt-6 flex flex-col lg:flex-row gap-6">
         {/* Category Selector (Horizontal on mobile, Sidebar on desktop) */}
@@ -412,29 +502,62 @@ export function MediaCatalogView({
         {/* Media Content Area */}
         <div className="flex-1 min-w-0">
           {filteredItems.length === 0 ? (
-            <div className="rounded-3xl border border-white/8 bg-[#0D1017] px-6 py-14 text-center space-y-4">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white/5 text-blue-400">
-                <Tv className="h-6 w-6" />
+            mode === 'movies' &&
+            (movieSyncLoading ||
+              (selectedCategoryId !== 'all' &&
+                selectedCategoryId !== 'favorites' &&
+                loadingMovieCategoryId === selectedCategoryId)) ? (
+              <div className="rounded-3xl border border-white/8 bg-[#0D1017] px-6 py-16 text-center space-y-3">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-sky-400">
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="font-display text-lg font-semibold text-white">
+                    Loading Movies...
+                  </h3>
+                  <p className="text-sm text-slate-400 max-w-md mx-auto">
+                    {movieSyncStatusText || 'Fetching movie titles for this category...'}
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1">
-                <h3 className="font-display text-lg font-semibold text-white">
-                  No {viewTitle} items found
-                </h3>
-                <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  {searchQuery
-                    ? 'Try clearing your search term or selecting another category.'
-                    : 'Connect an M3U playlist or Xtream Codes account to populate this section.'}
-                </p>
+            ) : (
+              <div className="rounded-3xl border border-white/8 bg-[#0D1017] px-6 py-14 text-center space-y-4">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white/5 text-blue-400">
+                  <Tv className="h-6 w-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="font-display text-lg font-semibold text-white">
+                    No {viewTitle} items found
+                  </h3>
+                  <p className="text-sm text-slate-400 max-w-md mx-auto">
+                    {searchQuery
+                      ? 'Try clearing your search term or selecting another category.'
+                      : mode === 'movies' && activePlaylist.sourceType === 'xtream'
+                        ? 'Select a category or tap Sync Movies above to load titles from your Xtream server.'
+                        : 'Connect an M3U playlist or Xtream Codes account to populate this section.'}
+                  </p>
+                </div>
+                {mode === 'movies' && activePlaylist.sourceType === 'xtream' && onSyncMovies ? (
+                  <button
+                    type="button"
+                    onClick={onSyncMovies}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    <span>Sync Movies</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenConnectModal('xtream')}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Add M3U or Xtream Source</span>
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenConnectModal('xtream')}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add M3U or Xtream Source</span>
-              </button>
-            </div>
+            )
           ) : mode === 'live' || mode === 'sports' ? (
             /* Live Channel List / Cards */
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -535,7 +658,7 @@ export function MediaCatalogView({
                       className="relative aspect-[3/4] w-full text-left overflow-hidden"
                     >
                       <MediaArtwork
-                        src={item.logo || item.backdrop}
+                        src={item.poster || item.logo || item.backdrop}
                         alt={item.name}
                         type={item.type}
                         className="h-full w-full"

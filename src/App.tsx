@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
@@ -23,6 +24,8 @@ import {
   fetchXtreamAllStreams,
   fetchXtreamMoviesStep,
   fetchXtreamSeriesStep,
+  fetchXtreamVodStreamsByCategory,
+  loadFetchedMovieCategoryIds,
   loadPlaylistCategoriesFromCache,
   loadPlaylistItemsFromCache,
   parseM3USource,
@@ -159,6 +162,23 @@ export default function App() {
     initialProgressSeconds?: number;
     initialStreamMode?: 'auto' | 'shaka' | 'hls' | 'mpegts' | 'mp4' | 'transcode';
   } | null>(null);
+  const fetchedMovieCatIdsRef = useRef<Set<string>>(new Set());
+  const [movieSyncState, setMovieSyncState] = useState<{
+    loading: boolean;
+    loadingCategoryId: string | null;
+    statusText: string | null;
+    error: string | null;
+  }>({
+    loading: false,
+    loadingCategoryId: null,
+    statusText: null,
+    error: null,
+  });
+  const playerBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const backActionRef = useRef<() => void>(() => {});
+  const lastBackPressAtRef = useRef(0);
+  const exitToastTimerRef = useRef<number | null>(null);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
 
   useDpadNavigation(Boolean(playingState));
 
@@ -198,6 +218,13 @@ export default function App() {
   // Load active playlist media items & categories from IndexedDB cache or starter fallback
   useEffect(() => {
     let cancelled = false;
+    fetchedMovieCatIdsRef.current = new Set();
+    setMovieSyncState({
+      loading: false,
+      loadingCategoryId: null,
+      statusText: null,
+      error: null,
+    });
     if (activePlaylist.id === STARTER_PLAYLIST_ID) {
       setItems(STARTER_MEDIA_ITEMS);
       return;
@@ -205,9 +232,11 @@ export default function App() {
     Promise.all([
       loadPlaylistItemsFromCache(activePlaylist.id),
       loadPlaylistCategoriesFromCache(activePlaylist.id),
-    ]).then(([cachedItems, cachedCategories]) => {
+      loadFetchedMovieCategoryIds(activePlaylist.id),
+    ]).then(([cachedItems, cachedCategories, cachedMovieCatIds]) => {
       if (cancelled) return;
       setItems(cachedItems);
+      fetchedMovieCatIdsRef.current = new Set(cachedMovieCatIds);
       if (cachedCategories.length > 0) {
         setPlaylists((prev) =>
           prev.map((pl) =>
@@ -347,10 +376,222 @@ export default function App() {
     });
   };
 
+  const ensureMovieCategoryLoaded = useCallback(
+    async (categoryId: string, forceRefresh = false) => {
+      if (
+        activePlaylist.sourceType !== 'xtream' ||
+        !categoryId.startsWith('movie:') ||
+        !activePlaylist.serverUrl ||
+        !activePlaylist.username ||
+        !activePlaylist.password
+      ) {
+        return;
+      }
+      if (!forceRefresh && fetchedMovieCatIdsRef.current.has(categoryId)) {
+        return;
+      }
+      if (
+        !forceRefresh &&
+        items.some((it) => it.type === 'movie' && it.categoryId === categoryId)
+      ) {
+        fetchedMovieCatIdsRef.current.add(categoryId);
+        return;
+      }
+
+      const targetPlaylist = activePlaylist;
+      const catName =
+        targetPlaylist.categories.find((c) => c.id === categoryId)?.name || 'Category';
+      setMovieSyncState({
+        loading: false,
+        loadingCategoryId: categoryId,
+        statusText: `Loading ${catName}...`,
+        error: null,
+      });
+
+      try {
+        const res = await fetchXtreamVodStreamsByCategory(targetPlaylist, categoryId);
+        if (activePlaylistIdRef.current !== targetPlaylist.id) return;
+
+        fetchedMovieCatIdsRef.current.add(res.categoryId);
+
+        setItems((prev) => {
+          const nonTarget = prev.filter(
+            (it) => !(it.type === 'movie' && it.categoryId === res.categoryId)
+          );
+          return [...nonTarget, ...res.items];
+        });
+
+        const totalMoviesInCache = res.allMoviesInCache.length;
+        const updatedCats = targetPlaylist.categories.map((cat) =>
+          cat.id === res.categoryId ? { ...cat, count: res.count } : cat
+        );
+        await savePlaylistCategoriesToCache(targetPlaylist.id, updatedCats);
+        setPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.id === targetPlaylist.id
+              ? {
+                  ...pl,
+                  categories: updatedCats,
+                  counts: {
+                    ...pl.counts,
+                    movie: totalMoviesInCache,
+                  },
+                }
+              : pl
+          )
+        );
+
+        setMovieSyncState({
+          loading: false,
+          loadingCategoryId: null,
+          statusText: null,
+          error: null,
+        });
+      } catch (err) {
+        if (activePlaylistIdRef.current !== targetPlaylist.id) return;
+        setMovieSyncState({
+          loading: false,
+          loadingCategoryId: null,
+          statusText: null,
+          error: err instanceof Error ? err.message : 'Failed to load category movies.',
+        });
+      }
+    },
+    [activePlaylist, items]
+  );
+
+  const handleSyncMovies = useCallback(async () => {
+    if (activePlaylist.sourceType !== 'xtream') return;
+    if (selectedCategoryId.startsWith('movie:')) {
+      await ensureMovieCategoryLoaded(selectedCategoryId, true);
+      return;
+    }
+
+    const targetPlaylist = activePlaylist;
+    const movieCats = targetPlaylist.categories.filter((c) => c.type === 'movie');
+    setMovieSyncState({
+      loading: true,
+      loadingCategoryId: null,
+      statusText: 'Syncing Movies...',
+      error: null,
+    });
+
+    try {
+      if (movieCats.length === 0) {
+        const step = await fetchXtreamMoviesStep(targetPlaylist, undefined, (u) => {
+          if (activePlaylistIdRef.current === targetPlaylist.id) {
+            setMovieSyncState((prev) => ({ ...prev, statusText: u.stage }));
+          }
+        });
+        if (activePlaylistIdRef.current !== targetPlaylist.id) return;
+        for (const id of step.fetchedCategoryIds) {
+          fetchedMovieCatIdsRef.current.add(id);
+        }
+        const liveCats = targetPlaylist.categories.filter((c) => c.type === 'live');
+        const seriesCats = targetPlaylist.categories.filter((c) => c.type === 'series');
+        const mergedCats = [...liveCats, ...step.movieCategories, ...seriesCats];
+        await savePlaylistCategoriesToCache(targetPlaylist.id, mergedCats);
+        setItems((prev) => {
+          const nonMovies = prev.filter((i) => i.type !== 'movie');
+          return [...nonMovies, ...step.movieItems];
+        });
+        setPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.id === targetPlaylist.id
+              ? {
+                  ...pl,
+                  categories: mergedCats,
+                  counts: { ...pl.counts, movie: step.movieItems.length },
+                }
+              : pl
+          )
+        );
+        setMovieSyncState({
+          loading: false,
+          loadingCategoryId: null,
+          statusText: null,
+          error: step.error || null,
+        });
+        return;
+      }
+
+      const unfetched = movieCats.filter((c) => !fetchedMovieCatIdsRef.current.has(c.id));
+      const batch = unfetched.length > 0 ? unfetched.slice(0, 5) : movieCats.slice(0, 3);
+      let workingCats = [...targetPlaylist.categories];
+      let latestMoviesCount = items.filter((i) => i.type === 'movie').length;
+      let lastError: string | null = null;
+
+      for (let i = 0; i < batch.length; i++) {
+        if (activePlaylistIdRef.current !== targetPlaylist.id) return;
+        const cat = batch[i];
+        setMovieSyncState((prev) => ({
+          ...prev,
+          loadingCategoryId: cat.id,
+          statusText: `Syncing ${i + 1}/${batch.length}: ${cat.name}...`,
+        }));
+        try {
+          const res = await fetchXtreamVodStreamsByCategory(targetPlaylist, cat.id);
+          if (activePlaylistIdRef.current !== targetPlaylist.id) return;
+          fetchedMovieCatIdsRef.current.add(res.categoryId);
+          latestMoviesCount = res.allMoviesInCache.length;
+          workingCats = workingCats.map((c) =>
+            c.id === res.categoryId ? { ...c, count: res.count } : c
+          );
+          setItems((prev) => {
+            const nonTarget = prev.filter(
+              (it) => !(it.type === 'movie' && it.categoryId === res.categoryId)
+            );
+            return [...nonTarget, ...res.items];
+          });
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : `Failed to sync ${cat.name}`;
+        }
+      }
+
+      await savePlaylistCategoriesToCache(targetPlaylist.id, workingCats);
+      setPlaylists((prev) =>
+        prev.map((pl) =>
+          pl.id === targetPlaylist.id
+            ? {
+                ...pl,
+                categories: workingCats,
+                counts: { ...pl.counts, movie: latestMoviesCount },
+              }
+            : pl
+        )
+      );
+
+      setMovieSyncState({
+        loading: false,
+        loadingCategoryId: null,
+        statusText: null,
+        error: lastError,
+      });
+    } catch (err) {
+      setMovieSyncState({
+        loading: false,
+        loadingCategoryId: null,
+        statusText: null,
+        error: err instanceof Error ? err.message : 'Failed to sync Movies.',
+      });
+    }
+  }, [activePlaylist, ensureMovieCategoryLoaded, items, selectedCategoryId]);
+
+  const handleSelectCatalogCategory = (categoryId: string) => {
+    setSelectedCategoryId(categoryId);
+    if (activeTab === 'movies' && categoryId.startsWith('movie:')) {
+      void ensureMovieCategoryLoaded(categoryId);
+    }
+  };
+
   const handleNavigateTab = (tab: NavTab, categoryId?: string) => {
     setActiveTab(tab);
     setSettingsOpen(false);
-    setSelectedCategoryId(categoryId || 'all');
+    const nextCat = categoryId || 'all';
+    setSelectedCategoryId(nextCat);
+    if (tab === 'movies' && nextCat.startsWith('movie:')) {
+      void ensureMovieCategoryLoaded(nextCat);
+    }
     if (tab !== 'home') {
       setSearchOpen(false);
     }
@@ -570,6 +811,11 @@ export default function App() {
         };
 
         await savePlaylistCategoriesToCache(profileAfterMovies.id, catsAfterMovies);
+        if (activePlaylistIdRef.current === profileAfterMovies.id) {
+          for (const cid of moviesStep.fetchedCategoryIds) {
+            fetchedMovieCatIdsRef.current.add(cid);
+          }
+        }
         setPlaylists((prev) =>
           prev.map((p) => (p.id === profileAfterMovies.id ? profileAfterMovies : p))
         );
@@ -747,6 +993,9 @@ export default function App() {
           };
 
           await savePlaylistCategoriesToCache(targetPlaylist.id, catsAfterMovies);
+          if (activePlaylistIdRef.current === targetPlaylist.id) {
+            fetchedMovieCatIdsRef.current = new Set(moviesStep.fetchedCategoryIds);
+          }
           setPlaylists((prev) =>
             prev.map((p) => (p.id === targetPlaylist.id ? profileAfterMovies : p))
           );
@@ -1059,6 +1308,84 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTab]);
 
+  const handleRegisterPlayerBackHandler = useCallback(
+    (handler: (() => boolean) | null) => {
+      playerBackHandlerRef.current = handler;
+    },
+    []
+  );
+
+  backActionRef.current = () => {
+    // 1 & 2 (Player internal): MultiView, MultiView Picker, Subtitle Search, Tracks Dialog, Channels Drawer, Info Overlay
+    if (playingState && playerBackHandlerRef.current?.()) {
+      return;
+    }
+    // 2 (App-level modals): PlaylistModal, SearchModal, MediaDetailModal
+    if (connectModalTab !== null) {
+      setConnectModalTab(null);
+      return;
+    }
+    if (searchOpen) {
+      setSearchOpen(false);
+      return;
+    }
+    if (detailItem !== null) {
+      setDetailItem(null);
+      return;
+    }
+    // 3: Close Video Player or Settings
+    if (playingState !== null) {
+      setPlayingState(null);
+      return;
+    }
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return;
+    }
+    // 4: Navigate back to Home tab if on Live, Movies, TV Shows, or Sports
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+      setSelectedCategoryId('all');
+      return;
+    }
+    // 5: On Home tab, require pressing Back twice within 2 seconds to exit
+    const now = Date.now();
+    if (now - lastBackPressAtRef.current < 2000) {
+      void CapacitorApp.exitApp();
+      return;
+    }
+    lastBackPressAtRef.current = now;
+    setExitToastVisible(true);
+    if (exitToastTimerRef.current) window.clearTimeout(exitToastTimerRef.current);
+    exitToastTimerRef.current = window.setTimeout(() => {
+      setExitToastVisible(false);
+      exitToastTimerRef.current = null;
+    }, 2000);
+  };
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let removeBackListener: (() => void) | undefined;
+
+    try {
+      const listenerPromise = CapacitorApp.addListener('backButton', () => {
+        backActionRef.current();
+      });
+      void listenerPromise.then((handle) => {
+        removeBackListener = () => void handle.remove();
+      });
+    } catch {
+      // Ignore listener setup error on unsupported shells
+    }
+
+    return () => {
+      removeBackListener?.();
+      if (exitToastTimerRef.current) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+    };
+  }, []);
+
   return (
     <div className="min-h-screen bg-[#06070A] text-slate-100">
       <HeaderBar
@@ -1204,7 +1531,7 @@ export default function App() {
             activePlaylist={activePlaylist}
             items={items}
             selectedCategoryId={selectedCategoryId}
-            onSelectCategoryId={setSelectedCategoryId}
+            onSelectCategoryId={handleSelectCatalogCategory}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onHideChannel={handleHideChannel}
@@ -1214,9 +1541,27 @@ export default function App() {
             onSelectMovie={(item) => setDetailItem(item)}
             onSelectSeries={(item) => setDetailItem(item)}
             onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+            movieSyncLoading={movieSyncState.loading}
+            loadingMovieCategoryId={movieSyncState.loadingCategoryId}
+            movieSyncStatusText={movieSyncState.statusText}
+            movieSyncError={movieSyncState.error}
+            onSyncMovies={() => void handleSyncMovies()}
+            onDismissMovieSyncError={() =>
+              setMovieSyncState((prev) => ({ ...prev, error: null }))
+            }
           />
         )}
       </main>
+
+      {exitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-28 left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-md whitespace-nowrap"
+        >
+          Press back again to exit
+        </div>
+      )}
 
       <MobileBottomNav
         activeTab={activeTab}
@@ -1289,6 +1634,7 @@ export default function App() {
           onSwitchChannel={(ch) => handlePlayMedia(ch)}
           onProgressUpdate={recordWatchHistory}
           onClose={() => setPlayingState(null)}
+          onRegisterBackHandler={handleRegisterPlayerBackHandler}
         />
       )}
     </div>

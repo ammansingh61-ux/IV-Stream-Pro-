@@ -1,4 +1,4 @@
-name: Build IV Stream Pro APK
+name: Build NexaPlay APK
 
 on:
   push:
@@ -20,14 +20,15 @@ jobs:
       - name: Install dependencies and Capacitor
         run: |
           npm install --legacy-peer-deps
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/status-bar @capacitor/assets capacitor-video-player --legacy-peer-deps
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/status-bar @capacitor/assets capacitor-video-player --legacy-peer-deps
+          node scripts/generate-icon.mjs || true
           npm run build
       - name: Create Config, Add Android, and Enable PiP
         run: |
           cat << 'EOF' > capacitor.config.json
           {
-            "appId": "com.ivstreampro.app",
-            "appName": "IV Stream Pro",
+            "appId": "com.nexaplay.mediaplayer",
+            "appName": "NexaPlay",
             "webDir": "dist",
             "server": {
               "androidScheme": "http",
@@ -57,5 +58,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: IV-Stream-Pro-APK
+          name: NexaPlay-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk

@@ -156,6 +156,80 @@ export async function savePlaylistItemsToCache(
   }
 }
 
+export async function loadPlaylistSectionFromCache(
+  playlistId: string,
+  section: MediaSection
+): Promise<MediaItem[]> {
+  try {
+    const db = await openCacheDb();
+    if (db.objectStoreNames.contains(CHUNK_STORE_NAME)) {
+      const manifest = await idbGet<PlaylistChunkManifest>(
+        db,
+        CHUNK_STORE_NAME,
+        `${playlistId}:manifest`
+      );
+      if (manifest && manifest.keysBySection) {
+        const keys = manifest.keysBySection[section] || [];
+        if (keys.length === 0) return [];
+        const loaded: MediaItem[] = [];
+        for (const chunkKey of keys) {
+          const chunk = await idbGet<MediaItem[]>(db, CHUNK_STORE_NAME, chunkKey);
+          if (Array.isArray(chunk)) {
+            for (let i = 0; i < chunk.length; i++) {
+              loaded.push(chunk[i]);
+            }
+          }
+        }
+        return loaded;
+      }
+    }
+    const legacy = await idbGet<MediaItem[]>(db, STORE_NAME, playlistId);
+    return Array.isArray(legacy) ? legacy.filter((i) => i.type === section) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function loadFetchedMovieCategoryIds(playlistId: string): Promise<string[]> {
+  try {
+    const db = await openCacheDb();
+    const res = await idbGet<string[]>(db, CATEGORY_STORE_NAME, `${playlistId}:fetched_movie_cats`);
+    return Array.isArray(res) ? res : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFetchedMovieCategoryIds(
+  playlistId: string,
+  categoryIds: string[]
+): Promise<void> {
+  try {
+    const db = await openCacheDb();
+    const unique = Array.from(new Set(categoryIds));
+    await idbPut(db, CATEGORY_STORE_NAME, `${playlistId}:fetched_movie_cats`, unique);
+  } catch {
+    // Fallback silently
+  }
+}
+
+export async function mergeMovieCategoryItemsIntoCache(
+  playlistId: string,
+  categoryId: string,
+  categoryMovies: MediaItem[]
+): Promise<MediaItem[]> {
+  const existingMovies = await loadPlaylistSectionFromCache(playlistId, 'movie');
+  const incomingIds = new Set(categoryMovies.map((m) => m.id));
+  const kept = existingMovies.filter(
+    (m) => m.categoryId !== categoryId && !incomingIds.has(m.id)
+  );
+  const merged = [...kept, ...categoryMovies];
+  await savePlaylistSectionBatched(playlistId, 'movie', merged, IDB_BATCH_SIZE);
+  const prevCatIds = await loadFetchedMovieCategoryIds(playlistId);
+  await saveFetchedMovieCategoryIds(playlistId, [...prevCatIds, categoryId]);
+  return merged;
+}
+
 export async function loadPlaylistItemsFromCache(playlistId: string): Promise<MediaItem[]> {
   try {
     const db = await openCacheDb();
@@ -241,6 +315,7 @@ export async function deletePlaylistItemsFromCache(playlistId: string): Promise<
       tx.objectStore(STORE_NAME).delete(playlistId);
       if (db.objectStoreNames.contains(CATEGORY_STORE_NAME)) {
         tx.objectStore(CATEGORY_STORE_NAME).delete(playlistId);
+        tx.objectStore(CATEGORY_STORE_NAME).delete(`${playlistId}:fetched_movie_cats`);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -324,55 +399,93 @@ function withRequestTimeout<T>(
   });
 }
 
-async function nativeXtreamGet<T>(
-  fullApiUrl: string,
+export async function fetchXtreamJson<T>(
+  url: string,
   options?: { timeoutMs?: number; signal?: AbortSignal }
 ): Promise<T> {
-  const timeoutMs = Math.max(options?.timeoutMs ?? 60000, 60000);
-  const response = await withRequestTimeout(
-    CapacitorHttp.get({
-      url: fullApiUrl,
-      connectTimeout: 60000,
-      readTimeout: timeoutMs,
+  const readTimeout = options?.timeoutMs ?? 30000;
+  const connectTimeout = 15000;
+
+  if (Capacitor.isNativePlatform()) {
+    const response = await withRequestTimeout(
+      CapacitorHttp.get({
+        url,
+        connectTimeout,
+        readTimeout,
+        headers: {
+          'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+          Accept: 'application/json, text/plain, */*',
+        },
+      }),
+      Math.max(readTimeout, 30000),
+      url,
+      options?.signal
+    );
+
+    const data = response.data;
+    if (typeof data === 'string') {
+      const trimmed = data.trim();
+      if (trimmed.startsWith('<')) {
+        throw new Error(
+          `Server returned HTML instead of JSON (HTTP ${response.status}) for ${url}`
+        );
+      }
+      if (response.status >= 400) {
+        throw new Error(
+          `Xtream server responded with HTTP ${response.status} for ${url}`
+        );
+      }
+      if (!trimmed) {
+        return [] as unknown as T;
+      }
+      try {
+        return JSON.parse(trimmed) as T;
+      } catch {
+        throw new Error(
+          `Invalid JSON response (HTTP ${response.status}) from ${url}`
+        );
+      }
+    }
+
+    if (response.status >= 400) {
+      throw new Error(
+        `Xtream server responded with HTTP ${response.status} for ${url}`
+      );
+    }
+
+    return data as T;
+  }
+
+  const res = await withRequestTimeout(
+    fetch(url, {
+      signal: options?.signal,
       headers: {
-        'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
         Accept: 'application/json, text/plain, */*',
       },
     }),
-    timeoutMs,
-    fullApiUrl,
+    readTimeout,
+    url,
     options?.signal
   );
 
-  const data = response.data;
-  if (typeof data === 'string') {
-    const trimmed = data.trim();
-    if (trimmed.startsWith('<')) {
-      throw new Error(
-        `Server returned HTML instead of JSON (HTTP ${response.status}) for ${fullApiUrl}`
-      );
-    }
-    if (response.status >= 400) {
-      throw new Error(
-        `Xtream server responded with HTTP ${response.status} for ${fullApiUrl}`
-      );
-    }
-    try {
-      return JSON.parse(trimmed) as T;
-    } catch {
-      throw new Error(
-        `Invalid JSON response (HTTP ${response.status}) from ${fullApiUrl}`
-      );
-    }
-  }
-
-  if (response.status >= 400) {
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('<')) {
     throw new Error(
-      `Xtream server responded with HTTP ${response.status} for ${fullApiUrl}`
+      `Server returned HTML instead of JSON (HTTP ${res.status}) for ${url}`
     );
   }
-
-  return data as T;
+  if (!res.ok) {
+    throw new Error(`Xtream server responded with HTTP ${res.status} for ${url}`);
+  }
+  if (!trimmed) {
+    return [] as unknown as T;
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new Error(`Invalid JSON response (HTTP ${res.status}) from ${url}`);
+  }
 }
 
 export async function parseM3USource(
@@ -611,12 +724,12 @@ async function mapLiveStreamsToItemsAsync(
   return { items, categories: updatedCategories };
 }
 
-async function mapVodStreamsToItemsAsync(
+function mapVodRowsToMediaItems(
   playlist: PlaylistProfile,
   vodList: unknown[],
   vodCategories: CategoryItem[],
-  onBatchProgress?: (processedCount: number, totalCount: number) => void
-): Promise<{ items: MediaItem[]; categories: CategoryItem[] }> {
+  fallbackRawCatId?: string
+): { items: MediaItem[]; categoryCounts: Map<string, number> } {
   const categoryNameLookup = new Map<string, string>();
   const categoryCountMap = new Map<string, number>();
 
@@ -630,54 +743,57 @@ async function mapVodStreamsToItemsAsync(
   const p = encodeURIComponent(playlist.password || '');
 
   const items: MediaItem[] = [];
-  const total = vodList.length;
+  for (let i = 0; i < vodList.length; i++) {
+    const row = vodList[i] as Record<string, unknown>;
+    const streamId = Number(row.stream_id || row.vod_id || row.id || 0);
+    const catIdsArr = Array.isArray(row.category_ids) ? row.category_ids : [];
+    const rawCatId = String(
+      row.category_id ?? catIdsArr[0] ?? fallbackRawCatId ?? 'uncategorized'
+    );
+    const catKey = `movie:${rawCatId}`;
+    const catName = categoryNameLookup.get(catKey) || 'Movies';
+    const name = String(row.name || row.title || `Movie ${i + 1}`);
+    const ext = row.container_extension ? String(row.container_extension) : 'mp4';
+    const poster = row.stream_icon ? String(row.stream_icon) : undefined;
+    categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
 
-  for (let start = 0; start < total; start += IDB_BATCH_SIZE) {
-    const end = Math.min(total, start + IDB_BATCH_SIZE);
-    const batchItems: MediaItem[] = [];
-
-    for (let i = start; i < end; i++) {
-      const row = vodList[i] as Record<string, unknown>;
-      const streamId = Number(row.stream_id || row.vod_id || row.id || 0);
-      const catIdsArr = Array.isArray(row.category_ids) ? row.category_ids : [];
-      const rawCatId = String(row.category_id ?? catIdsArr[0] ?? 'uncategorized');
-      const catKey = `movie:${rawCatId}`;
-      const catName = categoryNameLookup.get(catKey) || 'Movies';
-      const name = String(row.name || row.title || `Movie ${i + 1}`);
-      const ext = row.container_extension ? String(row.container_extension) : 'mp4';
-      categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
-
-      const mappedItem: MediaItem = {
-        id: `${playlist.id}-movie-${streamId || i}`,
-        playlistId: playlist.id,
-        type: 'movie',
-        name,
-        streamId,
-        streamUrl: `${base}/movie/${u}/${p}/${streamId}.${ext}`,
-        logo: row.stream_icon ? String(row.stream_icon) : undefined,
-        categoryId: catKey,
-        categoryName: catName,
-        isSports: detectIsSports(name, catName),
-        rating: row.rating ? String(row.rating) : undefined,
-        containerExtension: ext,
-        added: row.added ? String(row.added) : undefined,
-      };
-      batchItems.push(mappedItem);
-      items.push(mappedItem);
-    }
-
-    onBatchProgress?.(end, total);
-    if (end < total) {
-      await new Promise<void>((r) => window.setTimeout(r, 0));
-    }
+    items.push({
+      id: `${playlist.id}-movie-${streamId || `${rawCatId}-${i}`}`,
+      playlistId: playlist.id,
+      type: 'movie',
+      streamType: 'movie',
+      name,
+      streamId,
+      streamUrl: `${base}/movie/${u}/${p}/${streamId}.${ext}`,
+      logo: poster,
+      poster,
+      categoryId: catKey,
+      categoryName: catName,
+      isSports: detectIsSports(name, catName),
+      rating: row.rating ? String(row.rating) : undefined,
+      containerExtension: ext,
+      added: row.added ? String(row.added) : undefined,
+    });
   }
+
+  return { items, categoryCounts: categoryCountMap };
+}
+
+async function mapVodStreamsToItemsAsync(
+  playlist: PlaylistProfile,
+  vodList: unknown[],
+  vodCategories: CategoryItem[],
+  onBatchProgress?: (processedCount: number, totalCount: number) => void
+): Promise<{ items: MediaItem[]; categories: CategoryItem[] }> {
+  const { items, categoryCounts } = mapVodRowsToMediaItems(playlist, vodList, vodCategories);
+  onBatchProgress?.(items.length, vodList.length);
 
   // Persist VOD catalog in 1,000-item batches into IndexedDB
   await savePlaylistSectionBatched(playlist.id, 'movie', items, IDB_BATCH_SIZE);
 
   const updatedCategories = vodCategories.map((cat) => ({
     ...cat,
-    count: categoryCountMap.get(cat.id) ?? cat.count,
+    count: categoryCounts.get(cat.id) ?? cat.count,
   }));
 
   return { items, categories: updatedCategories };
@@ -758,8 +874,9 @@ async function callXtreamAction(
   password: string,
   action: string,
   signal?: AbortSignal,
-  timeoutMs = 60000,
-  throwOnError = false
+  timeoutMs = 30000,
+  throwOnError = false,
+  extraParams?: Record<string, string>
 ): Promise<unknown[]> {
   if (Capacitor.isNativePlatform()) {
     const base = normalizeXtreamBase(serverUrl);
@@ -767,11 +884,12 @@ async function callXtreamAction(
       username,
       password,
       action,
+      ...(extraParams || {}),
     });
     const fullApiUrl = `${base}/player_api.php?${params.toString()}`;
     try {
-      const data = await nativeXtreamGet<unknown>(fullApiUrl, {
-        timeoutMs: Math.max(timeoutMs, 60000),
+      const data = await fetchXtreamJson<unknown>(fullApiUrl, {
+        timeoutMs,
         signal,
       });
       return normalizeXtreamListResponse(data);
@@ -795,17 +913,21 @@ async function callXtreamAction(
       username,
       password,
       action,
+      categoryId: extraParams?.category_id,
     }),
     signal,
   });
   if (!res.ok) {
     if (throwOnError) {
-      throw new Error(`Xtream ${action} returned HTTP ${res.status}`);
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { error?: string }).error || `Xtream ${action} returned HTTP ${res.status}`
+      );
     }
     return [];
   }
   const data = await res.json();
-  return Array.isArray(data) ? data : [];
+  return normalizeXtreamListResponse(data);
 }
 
 export async function connectXtreamPortal(
@@ -823,7 +945,7 @@ export async function connectXtreamPortal(
       password: params.password,
     });
     const fullApiUrl = `${base}/player_api.php?${authParams.toString()}`;
-    const authData = await nativeXtreamGet<{
+    const authData = await fetchXtreamJson<{
       user_info?: Record<string, unknown>;
       server_info?: Record<string, unknown>;
     }>(fullApiUrl, { timeoutMs: 15000, signal });
@@ -841,7 +963,7 @@ export async function connectXtreamPortal(
     const fetchCategory = async (action: string): Promise<RawXtreamCategory[]> => {
       try {
         const catUrl = `${base}/player_api.php?${authParams.toString()}&action=${action}`;
-        const json = await nativeXtreamGet<unknown>(catUrl, { timeoutMs: 15000, signal });
+        const json = await fetchXtreamJson<unknown>(catUrl, { timeoutMs: 15000, signal });
         return Array.isArray(json) ? (json as RawXtreamCategory[]) : [];
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
@@ -915,10 +1037,10 @@ export async function connectXtreamLiveFirst(
       password: params.password,
     });
     const fullApiUrl = `${base}/player_api.php?${authParams.toString()}`;
-    const authData = await nativeXtreamGet<{
+    const authData = await fetchXtreamJson<{
       user_info?: Record<string, unknown>;
       server_info?: Record<string, unknown>;
-    }>(fullApiUrl, { timeoutMs: 20000, signal });
+    }>(fullApiUrl, { timeoutMs: 25000, signal });
 
     const userInfo = authData?.user_info;
     if (
@@ -1051,7 +1173,43 @@ export async function connectXtreamLiveFirst(
   };
 }
 
-// Step 2: Fetch get_vod_categories & get_vod_streams sequentially with error isolation (35% -> 70%)
+export async function fetchXtreamVodStreamsByCategory(
+  playlist: PlaylistProfile,
+  categoryId: string,
+  signal?: AbortSignal
+): Promise<{
+  items: MediaItem[];
+  categoryId: string;
+  count: number;
+  allMoviesInCache: MediaItem[];
+}> {
+  if (!playlist.serverUrl || !playlist.username || !playlist.password) {
+    throw new Error('Missing Xtream portal credentials.');
+  }
+  const rawCatId = categoryId.startsWith('movie:') ? categoryId.slice(6) : categoryId;
+  const catKey = `movie:${rawCatId}`;
+  const vodList = await callXtreamAction(
+    playlist.serverUrl,
+    playlist.username,
+    playlist.password,
+    'get_vod_streams',
+    signal,
+    30000,
+    true,
+    { category_id: rawCatId }
+  );
+  const movieCats = playlist.categories.filter((c) => c.type === 'movie');
+  const { items } = mapVodRowsToMediaItems(playlist, vodList, movieCats, rawCatId);
+  const allMoviesInCache = await mergeMovieCategoryItemsIntoCache(playlist.id, catKey, items);
+  return {
+    items,
+    categoryId: catKey,
+    count: items.length,
+    allMoviesInCache,
+  };
+}
+
+// Step 2: Fetch get_vod_categories + first 3 Movie categories via category_id (35% -> 70%)
 export async function fetchXtreamMoviesStep(
   playlist: PlaylistProfile,
   signal?: AbortSignal,
@@ -1059,12 +1217,14 @@ export async function fetchXtreamMoviesStep(
 ): Promise<{
   movieItems: MediaItem[];
   movieCategories: CategoryItem[];
+  fetchedCategoryIds: string[];
   error?: string;
 }> {
   if (!playlist.serverUrl || !playlist.username || !playlist.password) {
     return {
       movieItems: [],
       movieCategories: playlist.categories.filter((c) => c.type === 'movie'),
+      fetchedCategoryIds: [],
     };
   }
 
@@ -1078,45 +1238,94 @@ export async function fetchXtreamMoviesStep(
         playlist.password,
         'get_vod_categories',
         signal,
-        25000,
-        false
+        30000,
+        true
       );
       if (vodCatsRaw.length > 0) {
         movieCats = mapRawCategories(vodCatsRaw as RawXtreamCategory[], 'movie');
       }
     }
 
-    onProgress?.({ percent: 48, stage: 'Downloading Movies catalog...' });
-    const vodList = await callXtreamAction(
-      playlist.serverUrl,
-      playlist.username,
-      playlist.password,
-      'get_vod_streams',
-      signal,
-      90000,
-      true
-    );
+    if (movieCats.length === 0) {
+      onProgress?.({ percent: 50, stage: 'Downloading Movies catalog...' });
+      const vodList = await callXtreamAction(
+        playlist.serverUrl,
+        playlist.username,
+        playlist.password,
+        'get_vod_streams',
+        signal,
+        30000,
+        true
+      );
+      const mapped = await mapVodStreamsToItemsAsync(playlist, vodList, movieCats);
+      onProgress?.({ percent: 70, stage: 'Movies ready' });
+      return {
+        movieItems: mapped.items,
+        movieCategories: mapped.categories,
+        fetchedCategoryIds: [],
+      };
+    }
 
-    onProgress?.({ percent: 58, stage: `Saving ${vodList.length.toLocaleString()} Movies...` });
-    const mapped = await mapVodStreamsToItemsAsync(
-      playlist,
-      vodList,
-      movieCats,
-      (done, total) => {
-        if (total > 0) {
-          const pct = Math.min(69, 58 + Math.round((done / total) * 11));
-          onProgress?.({
-            percent: pct,
-            stage: `Saving Movies (${done.toLocaleString()} / ${total.toLocaleString()})...`,
-          });
-        }
+    // Automatically fetch the first 3 Movie categories so Movies load fast without timeouts
+    const initialCats = movieCats.slice(0, 3);
+    const collectedItems: MediaItem[] = [];
+    const seenIds = new Set<string>();
+    const fetchedCategoryIds: string[] = [];
+    const categoryCountMap = new Map<string, number>();
+    let lastError: string | undefined;
+
+    for (let idx = 0; idx < initialCats.length; idx++) {
+      if (signal?.aborted) {
+        throw new DOMException('Request cancelled', 'AbortError');
       }
-    );
+      const cat = initialCats[idx];
+      const rawCatId = cat.id.startsWith('movie:') ? cat.id.slice(6) : cat.id;
+      const pct = 46 + Math.round(((idx + 1) / initialCats.length) * 20);
+      onProgress?.({
+        percent: Math.min(66, pct),
+        stage: `Syncing Movies (${idx + 1}/${initialCats.length}: ${cat.name})...`,
+      });
+      try {
+        const catRows = await callXtreamAction(
+          playlist.serverUrl,
+          playlist.username,
+          playlist.password,
+          'get_vod_streams',
+          signal,
+          30000,
+          true,
+          { category_id: rawCatId }
+        );
+        const { items: catItems } = mapVodRowsToMediaItems(playlist, catRows, movieCats, rawCatId);
+        fetchedCategoryIds.push(cat.id);
+        categoryCountMap.set(cat.id, catItems.length);
+        for (const item of catItems) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            collectedItems.push(item);
+          }
+        }
+      } catch (catErr) {
+        if (catErr instanceof DOMException && catErr.name === 'AbortError') throw catErr;
+        lastError = catErr instanceof Error ? catErr.message : 'Failed to fetch movie category';
+      }
+    }
+
+    await savePlaylistSectionBatched(playlist.id, 'movie', collectedItems, IDB_BATCH_SIZE);
+    await saveFetchedMovieCategoryIds(playlist.id, fetchedCategoryIds);
+
+    const updatedCategories = movieCats.map((cat) => ({
+      ...cat,
+      count: categoryCountMap.get(cat.id) ?? cat.count,
+    }));
+
     onProgress?.({ percent: 70, stage: 'Movies synced' });
 
     return {
-      movieItems: mapped.items,
-      movieCategories: mapped.categories,
+      movieItems: collectedItems,
+      movieCategories: updatedCategories,
+      fetchedCategoryIds,
+      error: collectedItems.length === 0 ? lastError : undefined,
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
@@ -1124,6 +1333,7 @@ export async function fetchXtreamMoviesStep(
     return {
       movieItems: [],
       movieCategories: playlist.categories.filter((c) => c.type === 'movie'),
+      fetchedCategoryIds: [],
       error: err instanceof Error ? err.message : 'Failed to fetch movies',
     };
   }
@@ -1294,7 +1504,7 @@ export async function fetchXtreamSeriesDetail(
       action: 'get_series_info',
       series_id: String(seriesItem.streamId),
     });
-    data = await nativeXtreamGet<{
+    data = await fetchXtreamJson<{
       info?: Record<string, unknown>;
       episodes?: Record<string, Array<Record<string, unknown>>>;
     }>(`${baseUrl}/player_api.php?${params.toString()}`);
@@ -1376,7 +1586,7 @@ export async function fetchXtreamAccountInfo(
       username: playlist.username,
       password: playlist.password,
     });
-    const authData = await nativeXtreamGet<{
+    const authData = await fetchXtreamJson<{
       user_info?: Record<string, unknown>;
       server_info?: Record<string, unknown>;
     }>(`${base}/player_api.php?${params.toString()}`, { timeoutMs: 25000 });
@@ -1416,7 +1626,7 @@ export async function fetchXtreamShortEpg(
         stream_id: String(streamId),
         limit: '12',
       });
-      data = await nativeXtreamGet<{ epg_listings?: Array<Record<string, unknown>> }>(
+      data = await fetchXtreamJson<{ epg_listings?: Array<Record<string, unknown>> }>(
         `${baseUrl}/player_api.php?${params.toString()}`
       );
     } else {

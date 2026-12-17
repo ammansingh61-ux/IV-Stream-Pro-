@@ -71,6 +71,7 @@ interface VideoPlayerModalProps {
   onSwitchChannel: (item: MediaItem) => void;
   onProgressUpdate: (item: MediaItem, progressSec: number, durationSec: number, episodeLabel?: string) => void;
   onClose: () => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 type StreamFormatMode = 'auto' | 'shaka' | 'hls' | 'mpegts' | 'mp4' | 'transcode';
@@ -444,6 +445,7 @@ export function VideoPlayerModal({
   onSwitchChannel,
   onProgressUpdate,
   onClose,
+  onRegisterBackHandler,
 }: VideoPlayerModalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -2168,6 +2170,48 @@ export function VideoPlayerModal({
     revealHud();
   }, [revealHud]);
 
+  const handleHardwareBack = useCallback((): boolean => {
+    if (multiViewPickerSlot !== null) {
+      setMultiViewPickerSlot(null);
+      return true;
+    }
+    if (multiViewOpen) {
+      setMultiViewOpen(false);
+      return true;
+    }
+    if (subSearchOpen) {
+      setSubSearchOpen(false);
+      return true;
+    }
+    if (tracksDialogOpen) {
+      setTracksDialogOpen(false);
+      return true;
+    }
+    if (showChannelsDrawer) {
+      setShowChannelsDrawer(false);
+      return true;
+    }
+    if (showInfoOverlay) {
+      setShowInfoOverlay(false);
+      return true;
+    }
+    return false;
+  }, [
+    multiViewOpen,
+    multiViewPickerSlot,
+    showChannelsDrawer,
+    showInfoOverlay,
+    subSearchOpen,
+    tracksDialogOpen,
+  ]);
+
+  useEffect(() => {
+    onRegisterBackHandler?.(handleHardwareBack);
+    return () => {
+      onRegisterBackHandler?.(null);
+    };
+  }, [handleHardwareBack, onRegisterBackHandler]);
+
   const applyBrightnessChange = useCallback((val: number | 'auto') => {
     if (val === 'auto') {
       setBrightnessAuto(true);
@@ -2585,7 +2629,9 @@ export function VideoPlayerModal({
       <div
         className={
           multiViewOpen
-            ? 'relative flex-1 bg-black overflow-hidden grid grid-cols-2 grid-rows-2 gap-1 p-1'
+            ? `relative flex-1 bg-black overflow-hidden grid grid-cols-2 grid-rows-2 gap-1 px-1 pb-1 ${
+                Capacitor.isNativePlatform() ? 'pt-10' : 'pt-1'
+              }`
             : isPortraitLayout
               ? 'relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden bg-black touch-none'
               : 'relative flex-1 flex items-center justify-center overflow-hidden bg-black touch-none'
@@ -2884,7 +2930,7 @@ export function VideoPlayerModal({
           <div
             data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-3 left-1/2 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/15 bg-black/85 px-4 py-2 shadow-2xl backdrop-blur-md"
+            className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/15 bg-black/85 px-4 py-2 shadow-2xl backdrop-blur-md"
           >
             <button
               type="button"

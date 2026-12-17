@@ -41,7 +41,9 @@ export interface MediaItem {
   streamId?: number;
   channelNumber?: number;
   logo?: string;
+  poster?: string;
   backdrop?: string;
+  streamType?: MediaSection;
   categoryId: string;
   categoryName: string;
   isSports: boolean;
@@ -106,6 +108,7 @@ export interface PlaylistProfile {
   accountInfo?: XtreamUserInfo;
   serverInfo?: XtreamServerInfo;
   categories: CategoryItem[];
+  fetchedMovieCategoryIds?: string[];
   counts: {
     live: number;
     movie: number;

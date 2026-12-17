@@ -1,4 +1,4 @@
-name: Build NexaPlay APK
+name: Build IV Stream Pro APK
 
 on:
   push:
@@ -20,18 +20,14 @@ jobs:
       - name: Install dependencies and Capacitor
         run: |
           npm install --legacy-peer-deps
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/status-bar @capacitor/assets capacitor-video-player sharp --legacy-peer-deps
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/status-bar @capacitor/assets capacitor-video-player --legacy-peer-deps
           npm run build
-      - name: Generate Crisp 1024x1024 Icon from SVG
-        run: |
-          mkdir -p assets
-          node -e "const sharp = require('sharp'); sharp('public/icon.svg').resize(1024, 1024).png().toFile('assets/icon.png').then(() => console.log('Icon generated'));" || true
       - name: Create Config, Add Android, and Enable PiP
         run: |
           cat << 'EOF' > capacitor.config.json
           {
-            "appId": "com.nexaplay.mediaplayer",
-            "appName": "NexaPlay",
+            "appId": "com.ivstreampro.app",
+            "appName": "IV Stream Pro",
             "webDir": "dist",
             "server": {
               "androidScheme": "http",
@@ -46,8 +42,20 @@ jobs:
           EOF
           npx cap add android
           npx capacitor-assets generate --android || true
-          sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' android/app/src/main/AndroidManifest.xml
-          sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:supportsPictureInPicture="true" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"/g' android/app/src/main/AndroidManifest.xml
+          python3 -c '
+          import xml.etree.ElementTree as ET
+          path = "android/app/src/main/AndroidManifest.xml"
+          ET.register_namespace("android", "http://android.com")
+          tree = ET.parse(path)
+          root = tree.getroot()
+          ns = "{http://android.com}"
+          app = root.find("application")
+          app.set(ns + "usesCleartextTraffic", "true")
+          for act in app.findall("activity"):
+              if "MainActivity" in act.get(ns + "name", ""):
+                  act.set(ns + "supportsPictureInPicture", "true")
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+          '
           npx cap sync
       - name: Build Debug APK
         run: |
@@ -57,5 +65,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NexaPlay-APK
+          name: IV-Stream-Pro-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk

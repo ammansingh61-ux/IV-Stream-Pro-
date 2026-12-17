@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import muxjs from 'mux.js';
@@ -13,6 +14,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  History,
   ListVideo,
   Lock,
   LockOpen,
@@ -26,8 +28,8 @@ import {
   RotateCw,
   Scaling,
   Search,
-  Settings,
   Shield,
+  Sliders,
   Square,
   Sun,
   Upload,
@@ -36,6 +38,11 @@ import {
   X,
 } from 'lucide-react';
 import { buildPlayableUrl, fetchXtreamShortEpg } from '../services/iptvService';
+import {
+  loadOnlineSubtitleText,
+  searchOnlineSubtitles,
+  type OnlineSubtitleResult,
+} from '../services/subtitleService';
 import { launchExternalVlc } from '../utils/m3uParser';
 import type { AppSettings, EpgListing, MediaItem, PlaylistProfile } from '../types/iptv';
 
@@ -109,7 +116,7 @@ interface PlayerAudioTrackInfo {
   id: number;
   name: string;
   lang?: string;
-  source: 'shaka' | 'hls';
+  source: 'shaka' | 'hls' | 'native';
   rawShakaTrack?: shaka.extern.AudioTrack;
 }
 
@@ -117,16 +124,8 @@ interface PlayerSubtitleTrackInfo {
   id: number;
   name: string;
   lang?: string;
-  source: 'shaka' | 'hls';
+  source: 'shaka' | 'hls' | 'native';
   rawShakaTrack?: shaka.extern.TextTrack;
-}
-
-interface OnlineSubtitleResult {
-  id: string;
-  url: string;
-  lang: string;
-  fileName: string;
-  releaseName: string;
 }
 
 interface CastableVideoElement extends HTMLVideoElement {
@@ -468,7 +467,8 @@ export function VideoPlayerModal({
     startX: number;
     startY: number;
     zone: 'left' | 'right' | 'center';
-    activated: boolean;
+    isLeftEdge: boolean;
+    gestureAxis: 'vertical' | 'edge_drawer' | null;
     initialValue: number;
     stageHeight: number;
   } | null>(null);
@@ -483,14 +483,18 @@ export function VideoPlayerModal({
     settings.playerEngine || 'primary'
   );
   const [useProxy, setUseProxy] = useState(() => {
-    // Bypass proxy on first try for HTTPS direct MP4/M4V/WebM so progressive video loads directly at full CDN speed
+    if (Capacitor.isNativePlatform()) return false;
     const isHttpsProgressive =
       item.streamUrl.toLowerCase().startsWith('https://') &&
       /\.(mp4|m4v|webm|mov)(\?|$)/i.test(item.streamUrl);
     return isHttpsProgressive ? false : playlist.useProxy;
   });
   const [streamMode, setStreamMode] = useState<StreamFormatMode>(
-    () => initialStreamMode || (settings.defaultPlayer === 'builtin_vlc' ? 'transcode' : 'auto')
+    () =>
+      initialStreamMode ||
+      (!Capacitor.isNativePlatform() && settings.defaultPlayer === 'builtin_vlc'
+        ? 'transcode'
+        : 'auto')
   );
   const [activeEngineLabel, setActiveEngineLabel] = useState<
     'Shaka' | 'HLS' | 'TS' | 'MP4' | 'Remux' | 'Direct'
@@ -498,6 +502,8 @@ export function VideoPlayerModal({
   const [transcodeStartSec, setTranscodeStartSec] = useState(0);
   const [transcodeDuration, setTranscodeDuration] = useState(0);
   const [selectedTranscodeAudioIdx, setSelectedTranscodeAudioIdx] = useState(0);
+  const [catchupOverrideUrl, setCatchupOverrideUrl] = useState<string | null>(null);
+  const [catchupTitle, setCatchupTitle] = useState<string | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -515,6 +521,10 @@ export function VideoPlayerModal({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [liveSeekableRange, setLiveSeekableRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [retryToken, setRetryToken] = useState(0);
@@ -525,6 +535,7 @@ export function VideoPlayerModal({
   const [isLocked, setIsLocked] = useState(false);
   const [showUnlockHint, setShowUnlockHint] = useState(false);
   const [showChannelsDrawer, setShowChannelsDrawer] = useState(false);
+  const [drawerSearch, setDrawerSearch] = useState('');
   const [epgListings, setEpgListings] = useState<EpgListing[]>([]);
   const [seekFlash, setSeekFlash] = useState<{ label: string; side: 'left' | 'right' } | null>(null);
   const [playerToast, setPlayerToast] = useState<string | null>(null);
@@ -573,10 +584,16 @@ export function VideoPlayerModal({
     const isHttpsProgressive =
       item.streamUrl.toLowerCase().startsWith('https://') &&
       /\.(mp4|m4v|webm|mov)(\?|$)/i.test(item.streamUrl);
-    setUseProxy(isHttpsProgressive ? false : playlist.useProxy);
+    setUseProxy(Capacitor.isNativePlatform() ? false : isHttpsProgressive ? false : playlist.useProxy);
     setStreamMode(
-      initialStreamMode || (settings.defaultPlayer === 'builtin_vlc' ? 'transcode' : 'auto')
+      initialStreamMode ||
+        (!Capacitor.isNativePlatform() && settings.defaultPlayer === 'builtin_vlc'
+          ? 'transcode'
+          : 'auto')
     );
+    setCatchupOverrideUrl(null);
+    setCatchupTitle(null);
+    setLiveSeekableRange(null);
     setTranscodeStartSec(0);
     setTranscodeDuration(0);
     setSelectedTranscodeAudioIdx(0);
@@ -681,14 +698,70 @@ export function VideoPlayerModal({
     };
   }, [item.streamId, item.type, playlist]);
 
-  // Background track probe for VOD (called after playback starts or when opening Select tracks)
+  const syncNativeVideoElementTracks = useCallback(() => {
+    const v = videoRef.current as
+      | (HTMLVideoElement & {
+          audioTracks?: ArrayLike<{
+            id?: string;
+            label?: string;
+            language?: string;
+            enabled?: boolean;
+          }>;
+        })
+      | null;
+    if (!v) return;
+
+    if (!shakaRef.current && !hlsRef.current) {
+      const nativeAudio = v.audioTracks;
+      if (nativeAudio && nativeAudio.length > 0) {
+        const list: PlayerAudioTrackInfo[] = [];
+        let activeId = -1;
+        for (let i = 0; i < nativeAudio.length; i++) {
+          const t = nativeAudio[i];
+          if (t.enabled && activeId === -1) activeId = i;
+          list.push({
+            id: i,
+            name: t.label || formatLangLabel(t.language) || `Audio ${i + 1}`,
+            lang: t.language,
+            source: 'native',
+          });
+        }
+        setPlayerAudioTracks(list);
+        if (activeId >= 0) setActivePlayerAudio(activeId);
+      }
+
+      const nativeTexts = v.textTracks;
+      if (nativeTexts && nativeTexts.length > 0) {
+        const list: PlayerSubtitleTrackInfo[] = [];
+        let activeId = -1;
+        for (let i = 0; i < nativeTexts.length; i++) {
+          const t = nativeTexts[i];
+          if (t.mode === 'showing' && activeId === -1) activeId = i;
+          list.push({
+            id: i,
+            name: t.label || formatLangLabel(t.language) || `Subtitle ${i + 1}`,
+            lang: t.language,
+            source: 'native',
+          });
+        }
+        setPlayerSubTracks(list);
+        if (activeId >= 0) setActivePlayerSub(activeId);
+      }
+    }
+  }, []);
+
+  // Background track probe for VOD (Web server mode only — never call /api/* on native APK)
   const fetchStreamTracksMetadata = useCallback(async (rawTarget: string) => {
+    syncNativeVideoElementTracks();
+    if (Capacitor.isNativePlatform()) return;
     try {
       const res = await fetch(
         `/api/proxy/probe?url=${encodeURIComponent(rawTarget)}&ffprobe=1`
       );
       if (!res.ok) return;
-      const data = (await res.json()) as {
+      const text = await res.text();
+      if (text.trim().startsWith('<')) return;
+      const data = JSON.parse(text) as {
         videoTrack?: ProbeVideoMeta | null;
         audioTracks?: ProbeAudioTrack[];
         embeddedSubtitles?: ProbeSubtitleTrack[];
@@ -703,12 +776,13 @@ export function VideoPlayerModal({
     } catch {
       // Ignore silent probe errors
     }
-  }, [item.type]);
+  }, [item.type, syncNativeVideoElementTracks]);
 
   // Attach primary (Shaka) / secondary (Remux/HLS.js/MPEGTS) playback engine
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !item.streamUrl) return;
+    const targetUrl = catchupOverrideUrl || item.streamUrl;
+    if (!video || !targetUrl) return;
 
     let cancelled = false;
 
@@ -730,10 +804,13 @@ export function VideoPlayerModal({
       setCurrentTime(0);
       setDuration(0);
 
+      const effectiveMode: StreamFormatMode =
+        Capacitor.isNativePlatform() && streamMode === 'transcode' ? 'auto' : streamMode;
+
       const { effectiveRawUrl, engine } = resolveStreamConfig(
-        item.streamUrl,
+        targetUrl,
         item.type,
-        streamMode,
+        effectiveMode,
         enginePref,
         settings.forceHlsForLive
       );
@@ -750,7 +827,7 @@ export function VideoPlayerModal({
       }
 
       const playableUrl =
-        engine === 'transcode'
+        engine === 'transcode' && !Capacitor.isNativePlatform()
           ? `/api/proxy/transcode?${transcodeQuery.toString()}`
           : buildPlayableUrl(effectiveRawUrl, useProxy);
 
@@ -773,6 +850,26 @@ export function VideoPlayerModal({
       didInitialSeekRef.current = false;
 
       const diagnoseFailure = async (fallbackReason: string, mediaCode?: number) => {
+        if (Capacitor.isNativePlatform()) {
+          if (!triedHlsRef.current && Hls.isSupported()) {
+            triedHlsRef.current = true;
+            setStreamMode('hls');
+            return;
+          }
+          if (!triedShakaFallbackRef.current && shaka.Player.isBrowserSupported()) {
+            triedShakaFallbackRef.current = true;
+            setStreamMode('shaka');
+            return;
+          }
+          if (!cancelled) {
+            setLoading(false);
+            setErrorMsg(
+              `${fallbackReason} Tap "Open in VLC / External Player" for unsupported MKV/AC3 codecs.`
+            );
+          }
+          return;
+        }
+
         if (streamMode !== 'transcode') {
           setStreamMode('transcode');
           showToast('Switched to Built-in VLC Engine for codec compatibility');
@@ -1260,6 +1357,7 @@ export function VideoPlayerModal({
       void cleanupEngines();
     };
   }, [
+    catchupOverrideUrl,
     cleanupEngines,
     enginePref,
     item.id,
@@ -1268,6 +1366,7 @@ export function VideoPlayerModal({
     retryToken,
     selectedTranscodeAudioIdx,
     settings.bufferMode,
+    settings.forceHlsForLive,
     streamMode,
     supportsHevc,
     transcodeStartSec,
@@ -1433,8 +1532,9 @@ export function VideoPlayerModal({
     );
   };
 
-  // Open "Select tracks" modal (Settings icon / CC button)
+  // Open "Select tracks" modal (Settings icon / Audio / CC button)
   const openTracksDialog = (initialTab: TracksTab = 'video') => {
+    syncNativeVideoElementTracks();
     setTracksTab(initialTab);
 
     if (videoDisabled) {
@@ -1474,98 +1574,136 @@ export function VideoPlayerModal({
     }
   };
 
-  const applyTracksSelection = async () => {
-    const video = videoRef.current;
+  const applyTrackImmediate = async (
+    kind: TracksTab,
+    choice: string,
+    closeAfter = true
+  ) => {
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          audioTracks?: ArrayLike<{ enabled: boolean }>;
+        })
+      | null;
 
-    // 1. Video selection
-    if (draftVideoChoice === 'none') {
-      setVideoDisabled(true);
-    } else {
-      setVideoDisabled(false);
-      if (draftVideoChoice === 'auto') {
-        setActiveLevel(-1);
-        if (shakaRef.current) shakaRef.current.configure({ abr: { enabled: true } });
-        if (hlsRef.current) hlsRef.current.currentLevel = -1;
-      } else if (draftVideoChoice.startsWith('shaka:')) {
-        const trackId = Number(draftVideoChoice.slice(6));
-        const variant = shakaVariantTracksRef.current.find((v) => v.id === trackId);
-        if (shakaRef.current && variant) {
-          shakaRef.current.configure({ abr: { enabled: false } });
-          shakaRef.current.selectVariantTrack(variant, true, 1);
-          setActiveLevel(trackId);
+    if (kind === 'video') {
+      setDraftVideoChoice(choice);
+      if (choice === 'none') {
+        setVideoDisabled(true);
+      } else {
+        setVideoDisabled(false);
+        if (choice === 'auto') {
+          setActiveLevel(-1);
+          if (shakaRef.current) shakaRef.current.configure({ abr: { enabled: true } });
+          if (hlsRef.current) hlsRef.current.currentLevel = -1;
+        } else if (choice.startsWith('shaka:')) {
+          const trackId = Number(choice.slice(6));
+          const variant = shakaVariantTracksRef.current.find((v) => v.id === trackId);
+          if (shakaRef.current && variant) {
+            shakaRef.current.configure({ abr: { enabled: false } });
+            shakaRef.current.selectVariantTrack(variant, true, 1);
+            setActiveLevel(trackId);
+          }
+        } else if (choice.startsWith('hls:')) {
+          const lvl = Number(choice.slice(4));
+          setActiveLevel(lvl);
+          if (hlsRef.current) hlsRef.current.currentLevel = lvl;
         }
-      } else if (draftVideoChoice.startsWith('hls:')) {
-        const lvl = Number(draftVideoChoice.slice(4));
-        setActiveLevel(lvl);
-        if (hlsRef.current) hlsRef.current.currentLevel = lvl;
       }
+      if (closeAfter) setTracksDialogOpen(false);
+      return;
     }
 
-    // 2. Audio selection
-    if (draftAudioChoice === 'none') {
-      if (video) video.muted = true;
-      setIsMuted(true);
-    } else {
-      if (video && video.muted) {
-        video.muted = false;
-        setIsMuted(false);
+    if (kind === 'audio') {
+      setDraftAudioChoice(choice);
+      if (choice === 'none') {
+        if (video) video.muted = true;
+        setIsMuted(true);
+      } else {
+        if (video && video.muted) {
+          video.muted = false;
+          setIsMuted(false);
+        }
+        if (choice === 'auto') {
+          if (
+            shakaRef.current &&
+            playerAudioTracks.length > 0 &&
+            playerAudioTracks[0].rawShakaTrack
+          ) {
+            shakaRef.current.selectAudioTrack(playerAudioTracks[0].rawShakaTrack);
+            setActivePlayerAudio(playerAudioTracks[0].id);
+          } else if (hlsRef.current && playerAudioTracks.length > 0) {
+            hlsRef.current.audioTrack = 0;
+            setActivePlayerAudio(0);
+          } else if (video?.audioTracks && video.audioTracks.length > 0) {
+            for (let i = 0; i < video.audioTracks.length; i++) {
+              video.audioTracks[i].enabled = i === 0;
+            }
+            setActivePlayerAudio(0);
+          } else if (streamMode === 'transcode' && selectedTranscodeAudioIdx !== 0) {
+            setTranscodeStartSec(Math.floor(effectivePlaybackSec));
+            setSelectedTranscodeAudioIdx(0);
+          }
+        } else if (choice.startsWith('shaka:')) {
+          const trackId = Number(choice.slice(6));
+          const track = playerAudioTracks.find((a) => a.id === trackId);
+          if (shakaRef.current && track?.rawShakaTrack) {
+            shakaRef.current.selectAudioTrack(track.rawShakaTrack);
+            setActivePlayerAudio(trackId);
+          }
+        } else if (choice.startsWith('hls:')) {
+          const trackId = Number(choice.slice(4));
+          if (hlsRef.current) {
+            hlsRef.current.audioTrack = trackId;
+            setActivePlayerAudio(trackId);
+          }
+        } else if (choice.startsWith('native:')) {
+          const trackIdx = Number(choice.slice(7));
+          if (video?.audioTracks) {
+            for (let i = 0; i < video.audioTracks.length; i++) {
+              video.audioTracks[i].enabled = i === trackIdx;
+            }
+            setActivePlayerAudio(trackIdx);
+          }
+        } else if (choice.startsWith('probe:')) {
+          const audioIdx = Number(choice.slice(6));
+          if (
+            Number.isInteger(audioIdx) &&
+            (streamMode !== 'transcode' || audioIdx !== selectedTranscodeAudioIdx)
+          ) {
+            setTranscodeStartSec(Math.floor(effectivePlaybackSec));
+            setCurrentTime(0);
+            setSelectedTranscodeAudioIdx(audioIdx);
+            triedTranscodeRef.current = true;
+            setStreamMode('transcode');
+            showToast(
+              `Switching audio to ${formatLangLabel(probeAudioTracks[audioIdx]?.language)}...`
+            );
+          }
+        }
       }
-      if (draftAudioChoice === 'auto') {
-        if (shakaRef.current && playerAudioTracks.length > 0 && playerAudioTracks[0].rawShakaTrack) {
-          shakaRef.current.selectAudioTrack(playerAudioTracks[0].rawShakaTrack);
-          setActivePlayerAudio(playerAudioTracks[0].id);
-        } else if (hlsRef.current && playerAudioTracks.length > 0) {
-          hlsRef.current.audioTrack = 0;
-          setActivePlayerAudio(0);
-        } else if (streamMode === 'transcode' && selectedTranscodeAudioIdx !== 0) {
-          setTranscodeStartSec(Math.floor(effectivePlaybackSec));
-          setSelectedTranscodeAudioIdx(0);
-        }
-      } else if (draftAudioChoice.startsWith('shaka:')) {
-        const trackId = Number(draftAudioChoice.slice(6));
-        const track = playerAudioTracks.find((a) => a.id === trackId);
-        if (shakaRef.current && track?.rawShakaTrack) {
-          shakaRef.current.selectAudioTrack(track.rawShakaTrack);
-          setActivePlayerAudio(trackId);
-        }
-      } else if (draftAudioChoice.startsWith('hls:')) {
-        const trackId = Number(draftAudioChoice.slice(4));
-        if (hlsRef.current) {
-          hlsRef.current.audioTrack = trackId;
-          setActivePlayerAudio(trackId);
-        }
-      } else if (draftAudioChoice.startsWith('probe:')) {
-        const audioIdx = Number(draftAudioChoice.slice(6));
-        if (
-          Number.isInteger(audioIdx) &&
-          (streamMode !== 'transcode' || audioIdx !== selectedTranscodeAudioIdx)
-        ) {
-          setTranscodeStartSec(Math.floor(effectivePlaybackSec));
-          setCurrentTime(0);
-          setSelectedTranscodeAudioIdx(audioIdx);
-          triedTranscodeRef.current = true;
-          setStreamMode('transcode');
-          showToast(
-            `Switching audio to ${formatLangLabel(probeAudioTracks[audioIdx]?.language)}...`
-          );
-        }
-      }
+      if (closeAfter) setTracksDialogOpen(false);
+      return;
     }
 
-    // 3. Text / Subtitle selection
-    if (draftTextChoice === 'none') {
+    // kind === 'text'
+    setDraftTextChoice(choice);
+    if (choice === 'none') {
       setSubCues([]);
       setActiveCustomSubId(null);
       setActiveCustomSubLabel(null);
       if (shakaRef.current) {
         shakaRef.current.selectTextTrack(null);
-        setActivePlayerSub(-1);
       }
       if (hlsRef.current) {
         hlsRef.current.subtitleTrack = -1;
-        setActivePlayerSub(-1);
       }
-    } else if (draftTextChoice === 'auto') {
+      if (video?.textTracks) {
+        for (let i = 0; i < video.textTracks.length; i++) {
+          video.textTracks[i].mode = 'disabled';
+        }
+      }
+      setActivePlayerSub(-1);
+    } else if (choice === 'auto') {
       if (playerSubTracks.length > 0) {
         const first = playerSubTracks[0];
         if (first.source === 'shaka' && shakaRef.current && first.rawShakaTrack) {
@@ -1575,14 +1713,19 @@ export function VideoPlayerModal({
           hlsRef.current.subtitleTrack = first.id;
           hlsRef.current.subtitleDisplay = true;
           setActivePlayerSub(first.id);
+        } else if (first.source === 'native' && video?.textTracks) {
+          for (let i = 0; i < video.textTracks.length; i++) {
+            video.textTracks[i].mode = i === first.id ? 'showing' : 'disabled';
+          }
+          setActivePlayerSub(first.id);
         }
         setSubCues([]);
         setActiveCustomSubId(null);
       } else if (probeSubTracks.length > 0) {
         await loadEmbeddedSubtitle(probeSubTracks[0]);
       }
-    } else if (draftTextChoice.startsWith('shaka:')) {
-      const subId = Number(draftTextChoice.slice(6));
+    } else if (choice.startsWith('shaka:')) {
+      const subId = Number(choice.slice(6));
       const sub = playerSubTracks.find((s) => s.id === subId);
       if (shakaRef.current && sub?.rawShakaTrack) {
         shakaRef.current.selectTextTrack(sub.rawShakaTrack);
@@ -1590,8 +1733,8 @@ export function VideoPlayerModal({
       }
       setSubCues([]);
       setActiveCustomSubId(null);
-    } else if (draftTextChoice.startsWith('hls:')) {
-      const subId = Number(draftTextChoice.slice(4));
+    } else if (choice.startsWith('hls:')) {
+      const subId = Number(choice.slice(4));
       if (hlsRef.current) {
         hlsRef.current.subtitleTrack = subId;
         hlsRef.current.subtitleDisplay = true;
@@ -1599,18 +1742,32 @@ export function VideoPlayerModal({
       }
       setSubCues([]);
       setActiveCustomSubId(null);
-    } else if (draftTextChoice.startsWith('embedded:')) {
-      const subOrder = Number(draftTextChoice.slice(9));
+    } else if (choice.startsWith('native:')) {
+      const subIdx = Number(choice.slice(7));
+      if (video?.textTracks) {
+        for (let i = 0; i < video.textTracks.length; i++) {
+          video.textTracks[i].mode = i === subIdx ? 'showing' : 'disabled';
+        }
+        setActivePlayerSub(subIdx);
+      }
+      setSubCues([]);
+      setActiveCustomSubId(null);
+    } else if (choice.startsWith('embedded:')) {
+      const subOrder = Number(choice.slice(9));
       const track = probeSubTracks.find((s) => s.streamOrder === subOrder);
       if (track) {
         await loadEmbeddedSubtitle(track);
       }
     }
 
-    setTracksDialogOpen(false);
+    if (closeAfter) setTracksDialogOpen(false);
   };
 
   const loadEmbeddedSubtitle = async (track: ProbeSubtitleTrack) => {
+    if (Capacitor.isNativePlatform()) {
+      showToast('Use Search Online or .SRT/.VTT upload on Android.');
+      return;
+    }
     try {
       showToast(`Loading ${formatLangLabel(track.language)} subtitles...`);
       const res = await fetch(
@@ -1645,26 +1802,14 @@ export function VideoPlayerModal({
     setSubSearching(true);
     setSubSearchError(null);
     try {
-      const params = new URLSearchParams({
-        q,
+      const data = await searchOnlineSubtitles({
+        query: q,
         type: item.type === 'series' ? 'series' : 'movie',
+        season: subSearchSeason || '1',
+        episode: subSearchEpisode || '1',
         lang: subSearchLang,
+        apiKey: settings.openSubtitlesApiKey,
       });
-      if (item.type === 'series') {
-        params.set('season', subSearchSeason || '1');
-        params.set('episode', subSearchEpisode || '1');
-      }
-      const res = await fetch(`/api/subtitles/search?${params.toString()}`);
-      const data = (await res.json()) as {
-        imdbId?: string | null;
-        matchedTitle?: string;
-        matchedYear?: string;
-        subtitles?: OnlineSubtitleResult[];
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'Subtitle search failed.');
-      }
       setSubImdbMatch(
         data.imdbId
           ? { title: data.matchedTitle || q, year: data.matchedYear || '' }
@@ -1672,7 +1817,9 @@ export function VideoPlayerModal({
       );
       setSubResults(Array.isArray(data.subtitles) ? data.subtitles : []);
       if (!data.subtitles || data.subtitles.length === 0) {
-        setSubSearchError('No subtitles found for that title/language. Try shortening the movie name or switching language to All.');
+        setSubSearchError(
+          'No subtitles found for that title/language. Try shortening the movie name or switching language to All.'
+        );
       }
     } catch (err) {
       setSubSearchError(err instanceof Error ? err.message : 'Subtitle search error.');
@@ -1683,12 +1830,9 @@ export function VideoPlayerModal({
 
   const handleLoadOnlineSubtitle = async (sub: OnlineSubtitleResult) => {
     setSubLoadingId(sub.id);
+    setSubSearchError(null);
     try {
-      const res = await fetch(`/api/subtitles/load?url=${encodeURIComponent(sub.url)}`);
-      if (!res.ok) {
-        throw new Error('Could not download subtitle file.');
-      }
-      const vttText = await res.text();
+      const vttText = await loadOnlineSubtitleText(sub, settings.openSubtitlesApiKey);
       const parsed = parseSubtitleTextToCues(vttText);
       if (parsed.length === 0) {
         throw new Error('Subtitle file contained no cues.');
@@ -1756,7 +1900,7 @@ export function VideoPlayerModal({
         return;
       }
       if (e.key === 'Escape') {
-        onClose();
+        stopPlayback();
       } else if (isLocked) {
         return;
       } else if (e.key === ' ' || e.key.toLowerCase() === 'k') {
@@ -1791,7 +1935,6 @@ export function VideoPlayerModal({
     hasNext,
     hasPrev,
     isLocked,
-    onClose,
     onSwitchChannel,
     seekBy,
     stopPlayback,
@@ -1891,6 +2034,51 @@ export function VideoPlayerModal({
       subSearchOpen ||
       showChannelsDrawer);
 
+  const filteredDrawerChannels = useMemo(() => {
+    const q = drawerSearch.trim().toLowerCase();
+    if (!q) return channelQueue.slice(0, 150);
+    return channelQueue
+      .filter(
+        (ch) =>
+          ch.name.toLowerCase().includes(q) || ch.categoryName.toLowerCase().includes(q)
+      )
+      .slice(0, 150);
+  }, [channelQueue, drawerSearch]);
+
+  const handlePlayCatchupProgram = (epg: EpgListing) => {
+    if (
+      playlist.sourceType !== 'xtream' ||
+      !playlist.serverUrl ||
+      !playlist.username ||
+      !playlist.password ||
+      !item.streamId ||
+      !epg.startTimestamp
+    ) {
+      showToast('Catch-Up archive metadata unavailable for this program.');
+      return;
+    }
+    const base = playlist.serverUrl.replace(/\/+$/, '');
+    const u = encodeURIComponent(playlist.username);
+    const p = encodeURIComponent(playlist.password);
+    const startDate = new Date(epg.startTimestamp * 1000);
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const startFormatted = `${startDate.getFullYear()}-${pad2(
+      startDate.getMonth() + 1
+    )}-${pad2(startDate.getDate())}:${pad2(startDate.getHours())}-${pad2(
+      startDate.getMinutes()
+    )}`;
+    const durationMins =
+      epg.stopTimestamp && epg.stopTimestamp > epg.startTimestamp
+        ? Math.max(15, Math.round((epg.stopTimestamp - epg.startTimestamp) / 60))
+        : 60;
+    const archiveUrl = `${base}/timeshift/${u}/${p}/${durationMins}/${startFormatted}/${item.streamId}.m3u8`;
+    setCatchupOverrideUrl(archiveUrl);
+    setCatchupTitle(`Catch-Up: ${epg.title}`);
+    setShowChannelsDrawer(false);
+    setRetryToken((t) => t + 1);
+    showToast(`Loading Catch-Up: ${epg.title}`);
+  };
+
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isLocked || errorMsg || tracksDialogOpen || subSearchOpen || showChannelsDrawer) {
       return;
@@ -1899,11 +2087,13 @@ export function VideoPlayerModal({
     if ((e.target as HTMLElement).closest('[data-player-ui="true"]')) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
+    const offsetX = e.clientX - rect.left;
+    const relX = offsetX / Math.max(rect.width, 1);
+    const isLeftEdge = offsetX <= 52 && item.type === 'live' && channelQueue.length > 0;
     const zone: 'left' | 'right' | 'center' =
       relX <= 0.45 ? 'left' : relX >= 0.55 ? 'right' : 'center';
 
-    if (zone === 'center') {
+    if (zone === 'center' && !isLeftEdge) {
       gestureStateRef.current = null;
       return;
     }
@@ -1913,7 +2103,8 @@ export function VideoPlayerModal({
       startX: e.clientX,
       startY: e.clientY,
       zone,
-      activated: false,
+      isLeftEdge,
+      gestureAxis: null,
       initialValue:
         zone === 'left' ? brightness : (videoRef.current?.volume ?? volumeLevel),
       stageHeight: Math.max(rect.height, 240),
@@ -1927,13 +2118,20 @@ export function VideoPlayerModal({
     const dx = e.clientX - g.startX;
     const dy = e.clientY - g.startY;
 
-    if (!g.activated) {
-      if (Math.abs(dx) >= 15 && Math.abs(dx) > Math.abs(dy)) {
+    if (!g.gestureAxis) {
+      if (g.isLeftEdge && dx >= 32 && Math.abs(dx) > Math.abs(dy)) {
+        g.gestureAxis = 'edge_drawer';
+        suppressNextStageClickRef.current = true;
+        setShowChannelsDrawer(true);
         gestureStateRef.current = null;
         return;
       }
-      if (Math.abs(dy) < 15) return;
-      g.activated = true;
+      if (Math.abs(dx) >= 18 && Math.abs(dx) > Math.abs(dy)) {
+        gestureStateRef.current = null;
+        return;
+      }
+      if (Math.abs(dy) < 15 || g.zone === 'center') return;
+      g.gestureAxis = 'vertical';
       suppressNextStageClickRef.current = true;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -1941,6 +2139,8 @@ export function VideoPlayerModal({
         // Ignore capture failure
       }
     }
+
+    if (g.gestureAxis !== 'vertical') return;
 
     if (gestureHudTimerRef.current) {
       window.clearTimeout(gestureHudTimerRef.current);
@@ -1983,7 +2183,7 @@ export function VideoPlayerModal({
     if (!g || g.pointerId !== e.pointerId) return;
     gestureStateRef.current = null;
 
-    if (g.activated) {
+    if (g.gestureAxis === 'vertical') {
       gestureHudTimerRef.current = window.setTimeout(() => {
         setGestureHud(null);
       }, 750);
@@ -2087,12 +2287,14 @@ export function VideoPlayerModal({
             clearLoadingState();
           }}
           onLoadedData={() => {
+            syncNativeVideoElementTracks();
             if (videoRef.current && videoRef.current.readyState >= 2) {
               clearLoadingState();
             }
           }}
           onCanPlay={() => {
             clearLoadingState();
+            syncNativeVideoElementTracks();
             if (
               item.type !== 'live' &&
               !probedBackgroundRef.current &&
@@ -2114,6 +2316,13 @@ export function VideoPlayerModal({
             const v = e.currentTarget;
             if (!v.paused && v.readyState >= 2 && v.currentTime > 0.05) {
               clearLoadingState();
+            }
+            if (item.type === 'live' && v.seekable && v.seekable.length > 0) {
+              const start = v.seekable.start(0);
+              const end = v.seekable.end(v.seekable.length - 1);
+              if (Number.isFinite(start) && Number.isFinite(end) && end - start > 4) {
+                setLiveSeekableRange({ start, end });
+              }
             }
           }}
           onPause={() => {
@@ -2163,7 +2372,14 @@ export function VideoPlayerModal({
             if (Number.isFinite(v.duration)) {
               setDuration(v.duration);
             }
-            if (Math.floor(v.currentTime) % 5 === 0) {
+            if (item.type === 'live' && v.seekable && v.seekable.length > 0) {
+              const start = v.seekable.start(0);
+              const end = v.seekable.end(v.seekable.length - 1);
+              if (Number.isFinite(start) && Number.isFinite(end) && end - start > 4) {
+                setLiveSeekableRange({ start, end });
+              }
+            }
+            if (item.type !== 'live' && Math.floor(v.currentTime) % 5 === 0) {
               const effectivePos =
                 streamMode === 'transcode' ? transcodeStartSec + v.currentTime : v.currentTime;
               const effectiveDur =
@@ -2208,7 +2424,7 @@ export function VideoPlayerModal({
                   }
                 : undefined),
           }}
-          className={`transition-opacity duration-200 ${
+          className={`pointer-events-none z-0 transition-opacity duration-200 ${
             videoDisabled ? 'opacity-0' : 'opacity-100'
           } ${
             aspectMode === 'fit'
@@ -2350,14 +2566,14 @@ export function VideoPlayerModal({
         <div
           data-player-ui="true"
           onClick={(e) => e.stopPropagation()}
-          className={`absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/90 via-black/60 to-transparent px-4 pt-3 pb-6 sm:px-6 transition-opacity duration-200 ${
+          className={`absolute top-0 inset-x-0 z-50 flex items-center justify-between gap-2 bg-gradient-to-b from-black/95 via-black/65 to-transparent px-4 pt-3 pb-6 sm:px-6 transition-opacity duration-200 ${
             barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
-              onClick={onClose}
+              onClick={stopPlayback}
               aria-label="Back"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white hover:bg-white/10"
             >
@@ -2366,14 +2582,19 @@ export function VideoPlayerModal({
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                {item.type === 'live' && (
+                {item.type === 'live' && !catchupOverrideUrl && (
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-400">
                     <span className="h-2 w-2 rounded-full bg-rose-500" />
                     LIVE
                   </span>
                 )}
+                {catchupOverrideUrl && (
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                    CATCH-UP
+                  </span>
+                )}
                 <h2 className="truncate font-display text-base sm:text-lg font-bold text-white">
-                  {item.name}
+                  {catchupTitle || item.name}
                   {episodeLabel ? ` · ${episodeLabel}` : ''}
                 </h2>
               </div>
@@ -2389,12 +2610,24 @@ export function VideoPlayerModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 overflow-x-auto no-scrollbar">
+            {item.type === 'live' && channelQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowChannelsDrawer((s) => !s)}
+                title="Open Channel & EPG Drawer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-blue-500/40 bg-blue-600/20 px-3 text-xs font-semibold text-blue-200 hover:bg-blue-600/35 whitespace-nowrap"
+              >
+                <ListVideo className="h-4 w-4" />
+                <span>Channels</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={toggleEnginePreference}
               title="Switch between Primary (Fast HLS/TS) and Secondary (Shaka/Remux Compat)"
-              className={`hidden sm:inline-flex min-h-[36px] items-center justify-center rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`hidden md:inline-flex min-h-[36px] items-center justify-center rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                 enginePref === 'secondary'
                   ? 'border-emerald-500/50 bg-emerald-600/25 text-emerald-300'
                   : 'border-blue-500/40 bg-blue-600/20 text-blue-200 hover:bg-blue-600/30'
@@ -2405,26 +2638,39 @@ export function VideoPlayerModal({
 
             <button
               type="button"
+              onClick={() => openTracksDialog('audio')}
+              title="Audio Track"
+              aria-label="Select Audio Track"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/8 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
+            >
+              <Volume2 className="h-4 w-4 text-blue-400" />
+              <span className="hidden sm:inline">Audio</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => openTracksDialog('text')}
               title="Subtitles & Captions"
               aria-label="Subtitles and Captions"
-              className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+              className={`inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                 subCues.length > 0 || activePlayerSub >= 0
-                  ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40'
-                  : 'text-slate-200 hover:bg-white/10'
+                  ? 'bg-blue-600/25 text-blue-300 border-blue-500/40'
+                  : 'border-white/15 bg-white/8 text-slate-200 hover:bg-white/15'
               }`}
             >
-              <Captions className="h-5 w-5" />
+              <Captions className="h-4 w-4" />
+              <span className="hidden sm:inline">Text</span>
             </button>
 
             <button
               type="button"
               onClick={() => openTracksDialog('video')}
-              title="Select tracks (Video / Audio / Text)"
+              title="Video Quality & Tracks"
               aria-label="Track Settings"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/8 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
             >
-              <Settings className="h-5 w-5" />
+              <Sliders className="h-4 w-4 text-blue-400" />
+              <span className="hidden sm:inline">Quality</span>
             </button>
 
             <button
@@ -2432,66 +2678,59 @@ export function VideoPlayerModal({
               onClick={handleCastToTv}
               title="Cast to TV"
               aria-label="Cast to TV"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+              className="hidden sm:flex h-9 w-9 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
             >
-              <Cast className="h-5 w-5" />
+              <Cast className="h-4 w-4" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                triedProxyRef.current = true;
-                setUseProxy((p) => !p);
-              }}
-              title="Toggle Stream Proxy"
-              className={`hidden md:inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                useProxy
-                  ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
-                  : 'border-white/15 bg-white/8 text-slate-300 hover:bg-white/15'
-              }`}
-            >
-              <Shield className="h-3.5 w-3.5" />
-              <span>{useProxy ? 'Proxy' : 'Direct'}</span>
-            </button>
+            {!Capacitor.isNativePlatform() && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triedProxyRef.current = true;
+                    setUseProxy((p) => !p);
+                  }}
+                  title="Toggle Stream Proxy"
+                  className={`hidden md:inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    useProxy
+                      ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
+                      : 'border-white/15 bg-white/8 text-slate-300 hover:bg-white/15'
+                  }`}
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  <span>{useProxy ? 'Proxy' : 'Direct'}</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (streamMode === 'transcode') {
-                  setStreamMode('auto');
-                  showToast('Switched to Built-in ExoPlayer Engine');
-                } else {
-                  setStreamMode('transcode');
-                  showToast('Switched to Built-in VLC Engine');
-                }
-              }}
-              title="Toggle between Built-in ExoPlayer and Built-in VLC Engine"
-              aria-label="Switch Built-in Engine"
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                streamMode === 'transcode'
-                  ? 'border-amber-500/60 bg-amber-500/25 text-amber-300'
-                  : 'border-blue-500/50 bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
-              }`}
-            >
-              <span>{streamMode === 'transcode' ? '🎬 Built-in VLC' : '⚡ ExoPlayer'}</span>
-            </button>
-
-            {channelQueue.length > 1 && (
-              <button
-                type="button"
-                onClick={() => setShowChannelsDrawer((s) => !s)}
-                title="Channel Switcher"
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
-              >
-                <ListVideo className="h-5 w-5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (streamMode === 'transcode') {
+                      setStreamMode('auto');
+                      showToast('Switched to Built-in ExoPlayer Engine');
+                    } else {
+                      setStreamMode('transcode');
+                      showToast('Switched to Built-in VLC Engine');
+                    }
+                  }}
+                  title="Toggle between Built-in ExoPlayer and Built-in VLC Engine"
+                  aria-label="Switch Built-in Engine"
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    streamMode === 'transcode'
+                      ? 'border-amber-500/60 bg-amber-500/25 text-amber-300'
+                      : 'border-blue-500/50 bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
+                  }`}
+                >
+                  <span>{streamMode === 'transcode' ? 'Built-in VLC' : 'ExoPlayer'}</span>
+                </button>
+              </>
             )}
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={stopPlayback}
               aria-label="Close video player"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
             >
               <X className="h-5 w-5" />
             </button>
@@ -2502,10 +2741,64 @@ export function VideoPlayerModal({
         <div
           data-player-ui="true"
           onClick={(e) => e.stopPropagation()}
-          className={`absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-4 pt-8 pb-3 sm:px-6 space-y-2.5 transition-opacity duration-200 ${
+          className={`absolute bottom-0 inset-x-0 z-50 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-4 pt-8 pb-3 sm:px-6 space-y-2.5 transition-opacity duration-200 ${
             barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
         >
+          {item.type === 'live' && (liveSeekableRange || catchupOverrideUrl) && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-mono font-semibold text-slate-300 tabular-nums">
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <History className="h-3 w-3" />
+                  <span>
+                    {catchupOverrideUrl
+                      ? 'Catch-Up Replay'
+                      : `Timeshift (${Math.round(
+                          Math.max(0, (liveSeekableRange?.end ?? currentTime) - currentTime)
+                        )}s behind live)`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (catchupOverrideUrl) {
+                      setCatchupOverrideUrl(null);
+                      setCatchupTitle(null);
+                      setRetryToken((t) => t + 1);
+                    } else if (liveSeekableRange && videoRef.current) {
+                      videoRef.current.currentTime = Math.max(
+                        liveSeekableRange.start,
+                        liveSeekableRange.end - 1
+                      );
+                    }
+                  }}
+                  className="rounded-md bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300 hover:bg-rose-500/35"
+                >
+                  GO LIVE
+                </button>
+              </div>
+              {liveSeekableRange && (
+                <input
+                  type="range"
+                  aria-label="Live Timeshift Seek"
+                  min={liveSeekableRange.start}
+                  max={liveSeekableRange.end}
+                  value={Math.min(
+                    liveSeekableRange.end,
+                    Math.max(liveSeekableRange.start, currentTime)
+                  )}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (videoRef.current) videoRef.current.currentTime = next;
+                    setCurrentTime(next);
+                    revealHud();
+                  }}
+                  className="w-full accent-amber-400 cursor-pointer h-1.5"
+                />
+              )}
+            </div>
+          )}
+
           {canSeekVod && (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-xs font-mono font-semibold text-white tabular-nums">
@@ -2745,7 +3038,7 @@ export function VideoPlayerModal({
           <div
             data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 p-6"
+            className="absolute inset-0 z-50 flex items-center justify-center bg-black/85 p-6"
           >
             <div className="max-w-md rounded-2xl border border-white/10 bg-[#11151F] p-6 text-center space-y-4">
               <AlertCircle className="mx-auto h-9 w-9 text-rose-400" />
@@ -2841,66 +3134,124 @@ export function VideoPlayerModal({
           </div>
         )}
 
-        {/* Slide-Out Channel Zapper & Live EPG Overlay Drawer */}
+        {/* Slide-Out Overlay Channel Zapper & Live EPG Drawer (Left Edge Swipe or Channels Button) */}
         {showChannelsDrawer && (
           <div
             data-player-ui="true"
-            onClick={(e) => e.stopPropagation()}
-            className="absolute inset-y-0 right-0 z-30 w-80 max-w-full border-l border-white/10 bg-[#0B0E14]/90 backdrop-blur-lg flex flex-col"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (e.target === e.currentTarget) setShowChannelsDrawer(false);
+            }}
+            className="absolute inset-0 z-50 flex bg-black/35"
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-              <span className="font-display text-sm font-bold text-white">
-                Channel Switcher ({channelQueue.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowChannelsDrawer(false)}
-                className="p-1.5 text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {epgListings.length > 0 && (
-              <div className="border-b border-white/10 bg-blue-950/30 px-4 py-2.5 space-y-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-400">
-                  Live EPG Guide
-                </p>
-                {epgListings.slice(0, 2).map((epg, idx) => (
-                  <p key={epg.id} className="truncate text-xs text-slate-200">
-                    <span className="text-slate-400 mr-1.5">
-                      {idx === 0 ? 'Now:' : 'Next:'}
-                    </span>
-                    {epg.title}
-                  </p>
-                ))}
+            <div className="h-full w-80 max-w-[85vw] border-r border-white/15 bg-[#0B0E14]/80 backdrop-blur-xl flex flex-col shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                <span className="font-display text-sm font-bold text-white">
+                  Channels ({channelQueue.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowChannelsDrawer(false)}
+                  aria-label="Close channel drawer"
+                  className="p-1.5 text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-            )}
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {channelQueue.slice(0, 150).map((ch) => {
-                const active = ch.id === item.id;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => {
-                      onSwitchChannel(ch);
-                      setShowChannelsDrawer(false);
-                    }}
-                    className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-300 hover:bg-white/8'
-                    }`}
-                  >
-                    <span className="truncate flex-1">{ch.name}</span>
-                  </button>
-                );
-              })}
+
+              <div className="p-2.5 border-b border-white/10">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={drawerSearch}
+                    onChange={(e) => setDrawerSearch(e.target.value)}
+                    placeholder="Filter channels or group..."
+                    className="w-full min-h-[36px] rounded-xl border border-white/12 bg-black/50 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {epgListings.length > 0 && (
+                <div className="border-b border-white/10 bg-blue-950/35 px-4 py-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-400">
+                      Live EPG Guide
+                    </p>
+                    {item.tvArchive && (
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                        Catch-Up
+                      </span>
+                    )}
+                  </div>
+                  {epgListings.slice(0, 3).map((epg, idx) => (
+                    <div key={epg.id} className="flex items-center justify-between gap-2">
+                      <p className="truncate text-xs text-slate-200 flex-1">
+                        <span className="text-slate-400 mr-1.5">
+                          {idx === 0 ? 'Now:' : 'Next:'}
+                        </span>
+                        {epg.title}
+                      </p>
+                      {item.tvArchive && epg.startTimestamp && (
+                        <button
+                          type="button"
+                          onClick={() => handlePlayCatchupProgram(epg)}
+                          className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/35"
+                        >
+                          Replay
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {filteredDrawerChannels.map((ch) => {
+                  const active = ch.id === item.id;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        onSwitchChannel(ch);
+                        setShowChannelsDrawer(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold">{ch.name}</p>
+                        <p
+                          className={`truncate text-[10px] ${
+                            active ? 'text-blue-100' : 'text-slate-400'
+                          }`}
+                        >
+                          {ch.categoryName}
+                        </p>
+                      </div>
+                      {ch.tvArchive && (
+                        <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                          REC
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+                {filteredDrawerChannels.length === 0 && (
+                  <p className="py-6 text-center text-xs text-slate-400">
+                    No matching channels.
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         )}
 
-        {/* "Select tracks" Dialog (Video | Audio | Text tabs) */}
+        {/* "Select tracks" Dialog (Video | Audio | Text tabs — taps apply immediately) */}
         {tracksDialogOpen && (
           <div
             data-player-ui="true"
@@ -2908,11 +3259,19 @@ export function VideoPlayerModal({
               e.stopPropagation();
               if (e.target === e.currentTarget) setTracksDialogOpen(false);
             }}
-            className="absolute inset-0 z-40 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+            className="absolute inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
           >
             <div className="w-full max-w-md overflow-hidden rounded-3xl border border-white/12 bg-[#23262B]/95 text-white shadow-2xl">
-              <div className="px-6 pt-5 pb-3">
+              <div className="flex items-center justify-between px-6 pt-5 pb-3">
                 <h3 className="font-display text-lg font-bold text-white">Select tracks</h3>
+                <button
+                  type="button"
+                  onClick={() => setTracksDialogOpen(false)}
+                  aria-label="Close tracks dialog"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
 
               <div className="grid grid-cols-3 border-b border-white/10 bg-[#14171D]">
@@ -2940,58 +3299,66 @@ export function VideoPlayerModal({
                 {tracksTab === 'video' && (
                   <>
                     <TrackRadioRow
-                      label="None"
+                      label="None (Audio Only)"
                       selected={draftVideoChoice === 'none'}
-                      onSelect={() => setDraftVideoChoice('none')}
+                      onSelect={() => void applyTrackImmediate('video', 'none')}
                     />
                     <TrackRadioRow
                       label="Auto"
                       selected={draftVideoChoice === 'auto'}
-                      onSelect={() => setDraftVideoChoice('auto')}
+                      onSelect={() => void applyTrackImmediate('video', 'auto')}
                     />
                     {levels.map((lvl) => (
                       <TrackRadioRow
                         key={`${lvl.source}:${lvl.id}`}
                         label={lvl.label}
                         selected={draftVideoChoice === `${lvl.source}:${lvl.id}`}
-                        onSelect={() => setDraftVideoChoice(`${lvl.source}:${lvl.id}`)}
+                        onSelect={() =>
+                          void applyTrackImmediate('video', `${lvl.source}:${lvl.id}`)
+                        }
                       />
                     ))}
                     {levels.length === 0 && probeVideoLabel && (
                       <TrackRadioRow
                         label={probeVideoLabel}
                         selected={draftVideoChoice === 'auto'}
-                        onSelect={() => setDraftVideoChoice('auto')}
+                        onSelect={() => void applyTrackImmediate('video', 'auto')}
                       />
                     )}
                     <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 bg-black/20">
-                      <span className="text-xs text-slate-400">Engine &amp; Proxy</span>
+                      <span className="text-xs text-slate-400">Engine</span>
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={toggleEnginePreference}
+                          onClick={() => {
+                            toggleEnginePreference();
+                            setTracksDialogOpen(false);
+                          }}
                           className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
                             enginePref === 'secondary'
                               ? 'border-emerald-500/50 bg-emerald-600/20 text-emerald-300'
                               : 'border-blue-500/50 bg-blue-600/20 text-blue-300'
                           }`}
                         >
-                          {enginePref === 'primary' ? 'Primary (HLS/TS)' : 'Secondary (Shaka/Remux)'}
+                          {enginePref === 'primary' ? 'Primary (HLS/TS)' : 'Secondary (Shaka)'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triedProxyRef.current = true;
-                            setUseProxy((p) => !p);
-                          }}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-                            useProxy
-                              ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
-                              : 'border-white/15 bg-white/5 text-slate-300'
-                          }`}
-                        >
-                          Proxy: {useProxy ? 'On' : 'Off'}
-                        </button>
+                        {!Capacitor.isNativePlatform() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triedProxyRef.current = true;
+                              setUseProxy((p) => !p);
+                              setTracksDialogOpen(false);
+                            }}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                              useProxy
+                                ? 'border-blue-500/50 bg-blue-600/20 text-blue-300'
+                                : 'border-white/15 bg-white/5 text-slate-300'
+                            }`}
+                          >
+                            Proxy: {useProxy ? 'On' : 'Off'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </>
@@ -3000,21 +3367,23 @@ export function VideoPlayerModal({
                 {tracksTab === 'audio' && (
                   <>
                     <TrackRadioRow
-                      label="None"
+                      label="None (Mute)"
                       selected={draftAudioChoice === 'none'}
-                      onSelect={() => setDraftAudioChoice('none')}
+                      onSelect={() => void applyTrackImmediate('audio', 'none')}
                     />
                     <TrackRadioRow
                       label="Auto"
                       selected={draftAudioChoice === 'auto'}
-                      onSelect={() => setDraftAudioChoice('auto')}
+                      onSelect={() => void applyTrackImmediate('audio', 'auto')}
                     />
                     {playerAudioTracks.map((tr) => (
                       <TrackRadioRow
                         key={`${tr.source}:${tr.id}`}
                         label={`${tr.name}${tr.lang ? ` (${formatLangLabel(tr.lang)})` : ''}`}
                         selected={draftAudioChoice === `${tr.source}:${tr.id}`}
-                        onSelect={() => setDraftAudioChoice(`${tr.source}:${tr.id}`)}
+                        onSelect={() =>
+                          void applyTrackImmediate('audio', `${tr.source}:${tr.id}`)
+                        }
                       />
                     ))}
                     {playerAudioTracks.length === 0 &&
@@ -3032,7 +3401,9 @@ export function VideoPlayerModal({
                             key={tr.streamOrder}
                             label={parts.join(', ')}
                             selected={draftAudioChoice === `probe:${tr.streamOrder}`}
-                            onSelect={() => setDraftAudioChoice(`probe:${tr.streamOrder}`)}
+                            onSelect={() =>
+                              void applyTrackImmediate('audio', `probe:${tr.streamOrder}`)
+                            }
                           />
                         );
                       })}
@@ -3047,20 +3418,22 @@ export function VideoPlayerModal({
                 {tracksTab === 'text' && (
                   <>
                     <TrackRadioRow
-                      label="None"
+                      label="None (Off)"
                       selected={draftTextChoice === 'none'}
-                      onSelect={() => setDraftTextChoice('none')}
+                      onSelect={() => void applyTrackImmediate('text', 'none')}
                     />
                     <TrackRadioRow
                       label="Auto"
                       selected={draftTextChoice === 'auto'}
-                      onSelect={() => setDraftTextChoice('auto')}
+                      onSelect={() => void applyTrackImmediate('text', 'auto')}
                     />
                     {activeCustomSubId && activeCustomSubLabel && (
                       <TrackRadioRow
                         label={activeCustomSubLabel}
                         selected={draftTextChoice === activeCustomSubId}
-                        onSelect={() => setDraftTextChoice(activeCustomSubId)}
+                        onSelect={() =>
+                          void applyTrackImmediate('text', activeCustomSubId)
+                        }
                       />
                     )}
                     {playerSubTracks.map((sub) => (
@@ -3068,7 +3441,9 @@ export function VideoPlayerModal({
                         key={`${sub.source}:${sub.id}`}
                         label={`${sub.name}${sub.lang ? ` (${formatLangLabel(sub.lang)})` : ''}`}
                         selected={draftTextChoice === `${sub.source}:${sub.id}`}
-                        onSelect={() => setDraftTextChoice(`${sub.source}:${sub.id}`)}
+                        onSelect={() =>
+                          void applyTrackImmediate('text', `${sub.source}:${sub.id}`)
+                        }
                       />
                     ))}
                     {probeSubTracks.map((sub) => (
@@ -3080,7 +3455,9 @@ export function VideoPlayerModal({
                             : ''
                         }`}
                         selected={draftTextChoice === `embedded:${sub.streamOrder}`}
-                        onSelect={() => setDraftTextChoice(`embedded:${sub.streamOrder}`)}
+                        onSelect={() =>
+                          void applyTrackImmediate('text', `embedded:${sub.streamOrder}`)
+                        }
                       />
                     ))}
 
@@ -3113,7 +3490,9 @@ export function VideoPlayerModal({
                             <span className="text-slate-400">Sync:</span>
                             <button
                               type="button"
-                              onClick={() => setSubOffsetSec((s) => Math.max(-10, Number((s - 0.5).toFixed(1))))}
+                              onClick={() =>
+                                setSubOffsetSec((s) => Math.max(-10, Number((s - 0.5).toFixed(1))))
+                              }
                               className="rounded-lg bg-white/10 px-2 py-1 font-mono hover:bg-white/20"
                             >
                               -0.5s
@@ -3123,7 +3502,9 @@ export function VideoPlayerModal({
                             </span>
                             <button
                               type="button"
-                              onClick={() => setSubOffsetSec((s) => Math.min(10, Number((s + 0.5).toFixed(1))))}
+                              onClick={() =>
+                                setSubOffsetSec((s) => Math.min(10, Number((s + 0.5).toFixed(1))))
+                              }
                               className="rounded-lg bg-white/10 px-2 py-1 font-mono hover:bg-white/20"
                             >
                               +0.5s
@@ -3154,22 +3535,13 @@ export function VideoPlayerModal({
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-6 border-t border-white/10 px-6 py-4 bg-[#1E2126]">
+              <div className="flex items-center justify-end gap-4 border-t border-white/10 px-6 py-3.5 bg-[#1E2126]">
                 <button
                   type="button"
                   onClick={() => setTracksDialogOpen(false)}
-                  className="text-xs font-bold tracking-wider text-slate-300 hover:text-white uppercase"
+                  className="rounded-xl bg-white/10 px-4 py-1.5 text-xs font-bold tracking-wider text-white hover:bg-white/20 uppercase"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void applyTracksSelection();
-                  }}
-                  className="text-xs font-bold tracking-wider text-white hover:text-blue-400 uppercase"
-                >
-                  OK
+                  Close
                 </button>
               </div>
             </div>
@@ -3184,7 +3556,7 @@ export function VideoPlayerModal({
               e.stopPropagation();
               if (e.target === e.currentTarget) setSubSearchOpen(false);
             }}
-            className="absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+            className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           >
             <div className="w-full max-w-lg overflow-hidden rounded-3xl border border-white/12 bg-[#141720] text-white shadow-2xl flex flex-col max-h-[85vh]">
               <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">

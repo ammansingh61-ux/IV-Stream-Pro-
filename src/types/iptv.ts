@@ -54,6 +54,8 @@ export interface MediaItem {
   duration?: string;
   containerExtension?: string;
   added?: string;
+  tvArchive?: boolean;
+  tvArchiveDuration?: number;
 }
 
 export interface EpisodeItem {
@@ -156,6 +158,7 @@ export interface AppSettings {
   playerEngine?: 'primary' | 'secondary';
   forceHlsForLive?: boolean;
   defaultPlayer?: 'builtin_auto' | 'builtin_exoplayer' | 'builtin_vlc' | 'external_app';
+  openSubtitlesApiKey?: string;
 }
 
 export interface CustomGroup {

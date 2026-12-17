@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
   FolderOpen,
   Pencil,
   Play,
   Plus,
   Radio,
   RefreshCw,
+  Star,
   Tv,
 } from 'lucide-react';
 import { FEATURED_CAROUSEL_ITEMS } from '../data/starterPlaylist';
@@ -27,6 +29,8 @@ import { MediaArtwork } from './MediaArtwork';
 interface HomeViewProps {
   activePlaylist: PlaylistProfile;
   items: MediaItem[];
+  favorites: Set<string>;
+  onToggleFavorite: (mediaId: string) => void;
   watchHistory: WatchHistoryEntry[];
   settings: AppSettings;
   modification: PlaylistModification;
@@ -36,6 +40,17 @@ interface HomeViewProps {
   onOpenConnectModal: (initialTab?: 'xtream' | 'm3u_url' | 'm3u_file' | 'manage') => void;
   onRefreshPlaylist: () => void;
   isRefreshingPlaylist: boolean;
+}
+
+function formatTimestamp(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '00:00';
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 const SECTION_FILTERS: Array<{ id: HomeFilter; label: string }> = [
@@ -63,6 +78,8 @@ function SectionHeading({
 export function HomeView({
   activePlaylist,
   items,
+  favorites,
+  onToggleFavorite,
   watchHistory,
   settings,
   modification,
@@ -75,12 +92,20 @@ export function HomeView({
 }: HomeViewProps) {
   const [sectionFilter, setSectionFilter] = useState<HomeFilter>('all');
   const [slideIndex, setSlideIndex] = useState(0);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
 
   useEffect(() => {
     const timer = setInterval(() => {
       setSlideIndex((prev) => (prev + 1) % FEATURED_CAROUSEL_ITEMS.length);
     }, 7000);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    };
   }, []);
 
   const currentFeatured = FEATURED_CAROUSEL_ITEMS[slideIndex];
@@ -99,9 +124,45 @@ export function HomeView({
     .filter((entry) => entry.playlistId === activePlaylist.id && entry.type === 'series')
     .sort((a, b) => b.lastWatchedAt - a.lastWatchedAt);
 
-  const hiddenCatSet = new Set(modification.hiddenCategoryIds);
-  const pinnedCatSet = new Set(modification.pinnedCategoryIds);
-  const hiddenChannelSet = new Set(modification.hiddenChannelIds);
+  const hiddenCatSet = useMemo(
+    () => new Set(modification.hiddenCategoryIds),
+    [modification.hiddenCategoryIds]
+  );
+  const pinnedCatSet = useMemo(
+    () => new Set(modification.pinnedCategoryIds),
+    [modification.pinnedCategoryIds]
+  );
+  const hiddenChannelSet = useMemo(
+    () => new Set(modification.hiddenChannelIds),
+    [modification.hiddenChannelIds]
+  );
+
+  const pinnedFavorites = useMemo(() => {
+    if (favorites.size === 0) return [];
+    return items.filter((item) => {
+      if (!favorites.has(item.id) || hiddenChannelSet.has(item.id)) return false;
+      if (sectionFilter === 'live') return item.type === 'live';
+      if (sectionFilter === 'vod') return item.type === 'movie' || item.type === 'series';
+      if (sectionFilter === 'sports') return item.isSports;
+      return true;
+    });
+  }, [favorites, hiddenChannelSet, items, sectionFilter]);
+
+  const startLongPressPin = (mediaId: string) => {
+    longPressTriggeredRef.current = false;
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      onToggleFavorite(mediaId);
+    }, 550);
+  };
+
+  const cancelLongPressPin = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
 
   const sportsItems = items
     .filter((item) => item.isSports && !hiddenChannelSet.has(item.id))
@@ -207,6 +268,80 @@ export function HomeView({
           </button>
         </div>
       </div>
+
+      {/* Pinned Favorites Row */}
+      {pinnedFavorites.length > 0 && (
+        <section aria-label="Pinned Favorites" className="space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <SectionHeading
+              accentWord="Favorites"
+              restText={`(${pinnedFavorites.length})`}
+            />
+            <button
+              type="button"
+              onClick={() => onNavigateTab('live', 'favorites')}
+              className="text-sm font-semibold text-amber-400 hover:text-amber-300 whitespace-nowrap"
+            >
+              Manage Pins
+            </button>
+          </div>
+          <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
+            {pinnedFavorites.slice(0, 24).map((favItem) => (
+              <div
+                key={favItem.id}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onToggleFavorite(favItem.id);
+                }}
+                className="group relative min-w-[210px] max-w-[230px] shrink-0 flex items-center gap-3 rounded-2xl border border-amber-500/25 bg-[#0F131D] p-3 transition-colors hover:border-amber-400/60 hover:bg-[#171C2B]"
+              >
+                <button
+                  type="button"
+                  onPointerDown={() => startLongPressPin(favItem.id)}
+                  onPointerUp={cancelLongPressPin}
+                  onPointerLeave={cancelLongPressPin}
+                  onPointerCancel={cancelLongPressPin}
+                  onClick={() => {
+                    if (longPressTriggeredRef.current) {
+                      longPressTriggeredRef.current = false;
+                      return;
+                    }
+                    onPlayMedia(favItem);
+                  }}
+                  className="flex flex-1 min-w-0 items-center gap-3 text-left"
+                >
+                  <MediaArtwork
+                    src={favItem.logo || favItem.backdrop}
+                    alt={favItem.name}
+                    type={favItem.type}
+                    className="h-12 w-12 shrink-0 rounded-xl border border-white/10"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-white group-hover:text-blue-400">
+                      {favItem.name}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-400 capitalize">
+                      {favItem.type === 'live'
+                        ? 'Live TV'
+                        : favItem.type === 'movie'
+                          ? 'Movie'
+                          : 'TV Show'}
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Unpin ${favItem.name}`}
+                  onClick={() => onToggleFavorite(favItem.id)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-amber-400 hover:bg-amber-500/15"
+                >
+                  <Star className="h-4 w-4 fill-current" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Featured Trending V.O.D Carousel */}
       {showVod && (
@@ -474,7 +609,18 @@ export function HomeView({
                           type="movie"
                           className="h-full w-full"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                        {entry.progressSeconds > 0 && (
+                          <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 font-mono text-[11px] font-semibold text-blue-300 backdrop-blur-md">
+                            <Clock className="h-3 w-3" />
+                            <span>
+                              {formatTimestamp(entry.progressSeconds)}
+                              {entry.durationSeconds > 0
+                                ? ` / ${formatTimestamp(entry.durationSeconds)}`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
                         <div className="absolute bottom-2 inset-x-3 flex items-center justify-between text-xs text-white font-medium">
                           <span className="truncate pr-2">{entry.name}</span>
                           <Play className="h-4 w-4 fill-current shrink-0 text-blue-400" />
@@ -535,7 +681,18 @@ export function HomeView({
                           type="series"
                           className="h-full w-full"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                        {entry.progressSeconds > 0 && (
+                          <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 font-mono text-[11px] font-semibold text-blue-300 backdrop-blur-md">
+                            <Clock className="h-3 w-3" />
+                            <span>
+                              {formatTimestamp(entry.progressSeconds)}
+                              {entry.durationSeconds > 0
+                                ? ` / ${formatTimestamp(entry.durationSeconds)}`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
                         <div className="absolute bottom-2 inset-x-3 flex items-center justify-between text-xs text-white font-medium">
                           <span className="truncate pr-2">
                             {entry.name}

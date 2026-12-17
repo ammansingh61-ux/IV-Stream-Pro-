@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   EyeOff,
-  Heart,
   Pin,
   Play,
   Plus,
   Search,
+  Star,
   Tv,
 } from 'lucide-react';
 import type {
@@ -36,7 +36,7 @@ interface MediaCatalogViewProps {
   onOpenConnectModal: (initialTab?: 'xtream' | 'm3u_url' | 'm3u_file' | 'manage') => void;
 }
 
-const PAGE_SIZE = 96;
+const PAGE_SIZE = 60;
 
 export function MediaCatalogView({
   mode,
@@ -57,10 +57,22 @@ export function MediaCatalogView({
   const [searchQuery, setSearchQuery] = useState('');
   const [categorySearch, setCategorySearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [pinToast, setPinToast] = useState<string | null>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const pinToastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setVisibleLimit(PAGE_SIZE);
   }, [mode, selectedCategoryId, searchQuery, activePlaylist.id]);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+      if (pinToastTimerRef.current) window.clearTimeout(pinToastTimerRef.current);
+    };
+  }, []);
 
   const hiddenChannelSet = useMemo(
     () => new Set(modification.hiddenChannelIds),
@@ -191,6 +203,24 @@ export function MediaCatalogView({
   }, [customGroupLookup, favorites, modeItems, searchQuery, selectedCategoryId]);
 
   const displayedItems = filteredItems.slice(0, visibleLimit);
+  const hasMore = filteredItems.length > visibleLimit;
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleLimit((prev) => prev + PAGE_SIZE);
+        }
+      },
+      { rootMargin: '360px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, displayedItems.length]);
+
   const favoritesCount = useMemo(
     () => modeItems.filter((item) => favorites.has(item.id)).length,
     [favorites, modeItems]
@@ -214,7 +244,35 @@ export function MediaCatalogView({
           ? 'Search TV Shows by title or group...'
           : 'Search Sports channels & events...';
 
+  const triggerFavoritePin = (item: MediaItem) => {
+    const wasFav = favorites.has(item.id);
+    onToggleFavorite(item.id);
+    setPinToast(wasFav ? `Removed "${item.name}" from Favorites` : `Pinned "${item.name}" to Favorites`);
+    if (pinToastTimerRef.current) window.clearTimeout(pinToastTimerRef.current);
+    pinToastTimerRef.current = window.setTimeout(() => setPinToast(null), 2200);
+  };
+
+  const handleCardPointerDown = (item: MediaItem) => {
+    longPressTriggeredRef.current = false;
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      triggerFavoritePin(item);
+    }, 550);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
   const handleItemAction = (item: MediaItem) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
     if (item.type === 'series') {
       onSelectSeries(item);
     } else if (item.type === 'movie') {
@@ -226,6 +284,11 @@ export function MediaCatalogView({
 
   return (
     <div className="mx-auto max-w-7xl px-4 pt-5 pb-24 sm:px-6 md:pb-12">
+      {pinToast && (
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-400/35 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
+          {pinToast}
+        </div>
+      )}
       {/* Header & Section Search Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-white/8">
         <div>
@@ -380,10 +443,18 @@ export function MediaCatalogView({
                 return (
                   <div
                     key={item.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      triggerFavoritePin(item);
+                    }}
                     className="group flex items-center gap-3 rounded-2xl border border-white/8 bg-[#0E1119] p-3 transition-colors hover:border-blue-500/40 hover:bg-[#141824]"
                   >
                     <button
                       type="button"
+                      onPointerDown={() => handleCardPointerDown(item)}
+                      onPointerUp={cancelLongPress}
+                      onPointerLeave={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
                       onClick={() => handleItemAction(item)}
                       className="flex flex-1 min-w-0 items-center gap-3.5 text-left"
                     >
@@ -405,6 +476,7 @@ export function MediaCatalogView({
                         </p>
                         <p className="mt-0.5 truncate text-xs text-slate-400">
                           {item.categoryName}
+                          {item.tvArchive ? ' · Catch-Up' : ''}
                         </p>
                       </div>
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/5 text-slate-300 group-hover:bg-blue-600 group-hover:text-white transition-colors">
@@ -414,15 +486,16 @@ export function MediaCatalogView({
 
                     <button
                       type="button"
-                      aria-label={isFav ? 'Remove from favorites' : 'Add to favorites'}
-                      onClick={() => onToggleFavorite(item.id)}
+                      aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                      title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                      onClick={() => triggerFavoritePin(item)}
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
                         isFav
-                          ? 'text-rose-500 bg-rose-500/10'
-                          : 'text-slate-500 hover:text-slate-200 hover:bg-white/5'
+                          ? 'text-amber-400 bg-amber-500/15'
+                          : 'text-slate-500 hover:text-amber-300 hover:bg-white/5'
                       }`}
                     >
-                      <Heart className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                      <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
                     </button>
 
                     <button
@@ -446,10 +519,18 @@ export function MediaCatalogView({
                 return (
                   <div
                     key={item.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      triggerFavoritePin(item);
+                    }}
                     className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/8 bg-[#0E1119] transition-colors hover:border-blue-500/40"
                   >
                     <button
                       type="button"
+                      onPointerDown={() => handleCardPointerDown(item)}
+                      onPointerUp={cancelLongPress}
+                      onPointerLeave={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
                       onClick={() => handleItemAction(item)}
                       className="relative aspect-[3/4] w-full text-left overflow-hidden"
                     >
@@ -476,15 +557,16 @@ export function MediaCatalogView({
 
                     <button
                       type="button"
-                      aria-label={isFav ? 'Remove from favorites' : 'Add to favorites'}
-                      onClick={() => onToggleFavorite(item.id)}
+                      aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                      title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                      onClick={() => triggerFavoritePin(item)}
                       className={`absolute top-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-xl backdrop-blur-md transition-colors ${
                         isFav
-                          ? 'bg-rose-600/90 text-white'
-                          : 'bg-black/55 text-slate-300 hover:bg-black/80 hover:text-white'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-black/55 text-slate-300 hover:bg-black/80 hover:text-amber-300'
                       }`}
                     >
-                      <Heart className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                      <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
                     </button>
                   </div>
                 );
@@ -492,14 +574,14 @@ export function MediaCatalogView({
             </div>
           )}
 
-          {filteredItems.length > visibleLimit && (
-            <div className="mt-8 flex justify-center">
+          {hasMore && (
+            <div ref={sentinelRef} className="mt-8 flex justify-center">
               <button
                 type="button"
                 onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
                 className="min-h-[44px] rounded-xl border border-white/10 bg-[#121621] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:border-blue-500/40 hover:bg-[#191F2E]"
               >
-                Load More ({filteredItems.length - visibleLimit} remaining)
+                Load 60 More ({filteredItems.length - visibleLimit} remaining)
               </button>
             </div>
           )}

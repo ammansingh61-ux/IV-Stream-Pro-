@@ -685,6 +685,33 @@ export function SettingsView({
             />
           </div>
 
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3">
+            <div>
+              <label
+                htmlFor="opensubtitles-api-key"
+                className="block text-sm font-semibold text-white"
+              >
+                OpenSubtitles API Key (Optional)
+              </label>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Optional personal API key for OpenSubtitles REST API v1 in native app mode. Built-in public subtitle search works automatically even when left blank.
+              </p>
+            </div>
+            <input
+              id="opensubtitles-api-key"
+              type="password"
+              value={settings.openSubtitlesApiKey || ''}
+              onChange={(e) =>
+                onUpdateSettings({
+                  ...settings,
+                  openSubtitlesApiKey: e.target.value,
+                })
+              }
+              placeholder="Paste OpenSubtitles API key (optional)"
+              className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#171A24] px-3.5 font-mono text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
           <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-semibold text-white">Clear Watch History</p>

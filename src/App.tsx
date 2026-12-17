@@ -21,9 +21,12 @@ import {
   connectXtreamPortal,
   deletePlaylistItemsFromCache,
   fetchXtreamAllStreams,
-  fetchXtreamVodAndSeries,
+  fetchXtreamMoviesStep,
+  fetchXtreamSeriesStep,
+  loadPlaylistCategoriesFromCache,
   loadPlaylistItemsFromCache,
   parseM3USource,
+  savePlaylistCategoriesToCache,
   savePlaylistItemsToCache,
 } from './services/iptvService';
 import { launchExternalVlc } from './utils/m3uParser';
@@ -77,6 +80,14 @@ function readJson<T>(key: string, fallback: T): T {
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
+  }
+}
+
+function writeJsonSafe(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors cleanly
   }
 }
 
@@ -150,41 +161,60 @@ export default function App() {
 
   useDpadNavigation(Boolean(playingState));
 
-  // Persist playlist metadata & settings
+  // Persist lightweight playlist metadata (keep bulky categories in IndexedDB) & settings
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(playlists));
+    const compactProfiles = playlists.map((pl) => ({
+      ...pl,
+      categories: pl.id === STARTER_PLAYLIST_ID ? pl.categories : [],
+    }));
+    writeJsonSafe(STORAGE_KEYS.playlists, compactProfiles);
   }, [playlists]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.activePlaylistId, activePlaylist.id);
+    try {
+      localStorage.setItem(STORAGE_KEYS.activePlaylistId, activePlaylist.id);
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [activePlaylist.id]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(Array.from(favorites)));
+    writeJsonSafe(STORAGE_KEYS.favorites, Array.from(favorites));
   }, [favorites]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(watchHistory.slice(0, 120)));
+    writeJsonSafe(STORAGE_KEYS.history, watchHistory.slice(0, 120));
   }, [watchHistory]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    writeJsonSafe(STORAGE_KEYS.settings, settings);
   }, [settings]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.modifications, JSON.stringify(modificationsMap));
+    writeJsonSafe(STORAGE_KEYS.modifications, modificationsMap);
   }, [modificationsMap]);
 
-  // Load active playlist media items from IndexedDB cache or starter fallback
+  // Load active playlist media items & categories from IndexedDB cache or starter fallback
   useEffect(() => {
     let cancelled = false;
     if (activePlaylist.id === STARTER_PLAYLIST_ID) {
       setItems(STARTER_MEDIA_ITEMS);
       return;
     }
-    loadPlaylistItemsFromCache(activePlaylist.id).then((cached) => {
-      if (!cancelled) {
-        setItems(cached);
+    Promise.all([
+      loadPlaylistItemsFromCache(activePlaylist.id),
+      loadPlaylistCategoriesFromCache(activePlaylist.id),
+    ]).then(([cachedItems, cachedCategories]) => {
+      if (cancelled) return;
+      setItems(cachedItems);
+      if (cachedCategories.length > 0) {
+        setPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.id === activePlaylist.id && pl.categories.length === 0
+              ? { ...pl, categories: cachedCategories }
+              : pl
+          )
+        );
       }
     });
     return () => {
@@ -384,7 +414,10 @@ export default function App() {
   };
 
   const handlePlaylistAdded = async (profile: PlaylistProfile, newItems: MediaItem[]) => {
-    await savePlaylistItemsToCache(profile.id, newItems);
+    await Promise.all([
+      savePlaylistItemsToCache(profile.id, newItems),
+      savePlaylistCategoriesToCache(profile.id, profile.categories),
+    ]);
     setPlaylists((prev) => [profile, ...prev]);
     setActivePlaylistId(profile.id);
     setItems(newItems);
@@ -402,6 +435,7 @@ export default function App() {
     updatedProfile: PlaylistProfile,
     newItems?: MediaItem[]
   ) => {
+    await savePlaylistCategoriesToCache(updatedProfile.id, updatedProfile.categories);
     if (Array.isArray(newItems)) {
       await savePlaylistItemsToCache(updatedProfile.id, newItems);
     }
@@ -473,7 +507,8 @@ export default function App() {
 
     void (async () => {
       try {
-        const { profile, liveItems } = await connectXtreamLiveFirst(
+        // Step 1 (0% -> 35%): Live TV categories & Live TV streams
+        const { profile: liveProfile, liveItems } = await connectXtreamLiveFirst(
           {
             playlistId,
             name: payload.name,
@@ -491,50 +526,110 @@ export default function App() {
         );
         if (controller.signal.aborted) return;
 
-        await savePlaylistItemsToCache(profile.id, liveItems);
-        setPlaylists((prev) => [profile, ...prev]);
-        setActivePlaylistId(profile.id);
+        await Promise.all([
+          savePlaylistItemsToCache(liveProfile.id, liveItems),
+          savePlaylistCategoriesToCache(liveProfile.id, liveProfile.categories),
+        ]);
+        setPlaylists((prev) => [liveProfile, ...prev]);
+        setActivePlaylistId(liveProfile.id);
         setItems(liveItems);
         setSelectedCategoryId('all');
 
-        setSyncStatus({
-          stage: 'Syncing Movies...',
-          percent: 38,
-        });
-
-        const { items: fullItems, categories: fullCategories } =
-          await fetchXtreamVodAndSeries(
-            profile,
-            liveItems,
-            controller.signal,
-            ({ percent, stage }) => {
-              if (!controller.signal.aborted) {
-                setSyncStatus({ stage, percent });
-              }
+        // Step 2 (35% -> 70%): Movies categories & VOD streams (isolated try/catch)
+        const moviesStep = await fetchXtreamMoviesStep(
+          liveProfile,
+          controller.signal,
+          ({ percent, stage }) => {
+            if (!controller.signal.aborted) {
+              setSyncStatus({ stage, percent });
             }
-          );
+          }
+        );
         if (controller.signal.aborted) return;
 
+        const liveCategories = liveProfile.categories.filter((c) => c.type === 'live');
+        const seriesFallbackCats = liveProfile.categories.filter((c) => c.type === 'series');
+        const itemsAfterMovies = [...liveItems, ...moviesStep.movieItems];
+        const catsAfterMovies = [
+          ...liveCategories,
+          ...moviesStep.movieCategories,
+          ...seriesFallbackCats,
+        ];
+
+        const profileAfterMovies: PlaylistProfile = {
+          ...liveProfile,
+          categories: catsAfterMovies,
+          lastSynced: Date.now(),
+          counts: {
+            live: liveItems.length,
+            movie: moviesStep.movieItems.length,
+            series: 0,
+            sports: itemsAfterMovies.filter((i) => i.isSports).length,
+          },
+        };
+
+        await Promise.all([
+          savePlaylistItemsToCache(profileAfterMovies.id, itemsAfterMovies),
+          savePlaylistCategoriesToCache(profileAfterMovies.id, catsAfterMovies),
+        ]);
+        setPlaylists((prev) =>
+          prev.map((p) => (p.id === profileAfterMovies.id ? profileAfterMovies : p))
+        );
+        if (activePlaylistIdRef.current === profileAfterMovies.id) {
+          setItems(itemsAfterMovies);
+        }
+
+        // Step 3 (70% -> 100%): Series categories & Series streams (isolated try/catch)
+        const seriesStep = await fetchXtreamSeriesStep(
+          profileAfterMovies,
+          controller.signal,
+          ({ percent, stage }) => {
+            if (!controller.signal.aborted) {
+              setSyncStatus({ stage, percent });
+            }
+          }
+        );
+        if (controller.signal.aborted) return;
+
+        const fullItems = [...itemsAfterMovies, ...seriesStep.seriesItems];
+        const fullCategories = [
+          ...liveCategories,
+          ...moviesStep.movieCategories,
+          ...seriesStep.seriesCategories,
+        ];
+
         const finalProfile: PlaylistProfile = {
-          ...profile,
+          ...profileAfterMovies,
           categories: fullCategories,
           lastSynced: Date.now(),
           counts: {
-            live: fullItems.filter((i) => i.type === 'live').length,
-            movie: fullItems.filter((i) => i.type === 'movie').length,
-            series: fullItems.filter((i) => i.type === 'series').length,
+            live: liveItems.length,
+            movie: moviesStep.movieItems.length,
+            series: seriesStep.seriesItems.length,
             sports: fullItems.filter((i) => i.isSports).length,
           },
         };
 
-        await savePlaylistItemsToCache(finalProfile.id, fullItems);
+        await Promise.all([
+          savePlaylistItemsToCache(finalProfile.id, fullItems),
+          savePlaylistCategoriesToCache(finalProfile.id, fullCategories),
+        ]);
         setPlaylists((prev) =>
           prev.map((p) => (p.id === finalProfile.id ? finalProfile : p))
         );
         if (activePlaylistIdRef.current === finalProfile.id) {
           setItems(fullItems);
         }
-        showPlaylistReadyToast();
+
+        if (moviesStep.error && moviesStep.movieItems.length === 0) {
+          setSyncStatus({
+            stage: '',
+            percent: 0,
+            error: `Live TV loaded (${liveItems.length}), but Movies failed: ${moviesStep.error}`,
+          });
+        } else {
+          showPlaylistReadyToast();
+        }
       } catch (err) {
         if (controller.signal.aborted) return;
         setSyncStatus({
@@ -601,7 +696,10 @@ export default function App() {
         };
 
         setSyncStatus({ stage: 'Saving playlist library...', percent: 96 });
-        await savePlaylistItemsToCache(profile.id, parsed.items);
+        await Promise.all([
+          savePlaylistItemsToCache(profile.id, parsed.items),
+          savePlaylistCategoriesToCache(profile.id, profile.categories),
+        ]);
         setPlaylists((prev) => [profile, ...prev]);
         setActivePlaylistId(profile.id);
         setItems(parsed.items);
@@ -663,7 +761,10 @@ export default function App() {
         };
 
         setSyncStatus({ stage: 'Saving playlist library...', percent: 96 });
-        await savePlaylistItemsToCache(profile.id, parsed.items);
+        await Promise.all([
+          savePlaylistItemsToCache(profile.id, parsed.items),
+          savePlaylistCategoriesToCache(profile.id, profile.categories),
+        ]);
         setPlaylists((prev) => [profile, ...prev]);
         setActivePlaylistId(profile.id);
         setItems(parsed.items);
@@ -908,6 +1009,8 @@ export default function App() {
           <HomeView
             activePlaylist={activePlaylist}
             items={items}
+            favorites={favorites}
+            onToggleFavorite={handleToggleFavorite}
             watchHistory={watchHistory}
             settings={settings}
             modification={activeModification}

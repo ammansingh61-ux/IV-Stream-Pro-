@@ -463,7 +463,7 @@ export function PlaylistModal({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Connect Streaming Source"
+      aria-label="NexaPlay — Connect Streaming Source"
     >
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#0D1017] shadow-2xl">
         {/* Compact Top Bar: Tabs + Close (X) */}

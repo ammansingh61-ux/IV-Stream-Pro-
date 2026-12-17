@@ -75,7 +75,7 @@ async function nativeGetJson<T>(
       connectTimeout: 12000,
       readTimeout: 15000,
       headers: {
-        'User-Agent': 'IVStreamPro v1.0',
+        'User-Agent': 'NexaPlay v1.0',
         Accept: 'application/json',
         ...headers,
       },
@@ -209,7 +209,7 @@ export async function searchOnlineSubtitles(params: {
       }>;
     }>(`https://api.opensubtitles.com/api/v1/subtitles?${osRestParams.toString()}`, {
       'Api-Key': apiKey,
-      'X-User-Agent': 'IVStreamPro v1.0',
+      'X-User-Agent': 'NexaPlay v1.0',
     });
 
     for (const row of osRestData?.data || []) {
@@ -342,8 +342,8 @@ export async function loadOnlineSubtitleText(
       readTimeout: 15000,
       headers: {
         'Api-Key': apiKey.trim(),
-        'User-Agent': 'IVStreamPro v1.0',
-        'X-User-Agent': 'IVStreamPro v1.0',
+        'User-Agent': 'NexaPlay v1.0',
+        'X-User-Agent': 'NexaPlay v1.0',
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
@@ -367,7 +367,7 @@ export async function loadOnlineSubtitleText(
     connectTimeout: 12000,
     readTimeout: 20000,
     headers: {
-      'User-Agent': 'IVStreamPro v1.0',
+      'User-Agent': 'NexaPlay v1.0',
       Accept: '*/*',
     },
     responseType: 'text',

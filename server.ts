@@ -1191,7 +1191,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`IV Stream Pro server listening on http://localhost:${PORT}`);
+    console.log(`NexaPlay server listening on http://localhost:${PORT}`);
   });
 }
 

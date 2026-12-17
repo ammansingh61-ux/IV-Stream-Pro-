@@ -2069,7 +2069,7 @@ export function VideoPlayerModal({
       try {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: catchupTitle || item.name,
-          artist: epgListings[0]?.title || item.categoryName || 'IV Stream Pro',
+          artist: epgListings[0]?.title || item.categoryName || 'NexaPlay',
           album: playlist.name,
           artwork: item.logo ? [{ src: item.logo, sizes: '256x256', type: 'image/png' }] : [],
         });

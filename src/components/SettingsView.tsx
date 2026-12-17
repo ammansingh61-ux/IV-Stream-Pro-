@@ -440,7 +440,7 @@ export function SettingsView({
           <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
             <ToggleRow
               label="Auto-Update Playlist on Startup"
-              description="Automatically sync your active M3U URL or Xtream portal when opening IV Stream Pro."
+              description="Automatically sync your active M3U URL or Xtream portal when opening NexaPlay."
               checked={settings.autoUpdateOnLaunch}
               onChange={(val) => onUpdateSettings({ ...settings, autoUpdateOnLaunch: val })}
             />
@@ -735,7 +735,7 @@ export function SettingsView({
           <div>
             <p className="text-sm font-semibold text-white">Startup Section</p>
             <p className="text-xs text-slate-400">
-              Choose which screen opens automatically when you launch IV Stream Pro.
+              Choose which screen opens automatically when you launch NexaPlay.
             </p>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">

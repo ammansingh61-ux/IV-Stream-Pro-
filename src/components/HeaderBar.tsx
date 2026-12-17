@@ -1,7 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { ChevronDown, Plus, Search, Settings, SlidersHorizontal } from 'lucide-react';
 import type { NavTab, PlaylistProfile } from '../types/iptv';
-import { InfinityLogo } from './InfinityLogo';
 
 interface HeaderBarProps {
   activeTab: NavTab;
@@ -44,11 +43,15 @@ export function HeaderBar({
         <button
           type="button"
           onClick={() => onSelectTab('home')}
-          className="inline-flex items-center gap-2.5 font-display text-lg sm:text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
+          className="inline-flex items-center gap-2.5 font-display text-lg sm:text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md"
         >
-          <InfinityLogo className="h-6 w-9 shrink-0" />
+          <img
+            src="/icon.svg"
+            alt="NexaPlay logo"
+            className="h-9 w-9 rounded-xl shrink-0"
+          />
           <span>
-            IV Stream <span className="text-blue-400">Pro</span>
+            Nexa<span className="text-sky-400">Play</span>
           </span>
         </button>
 

@@ -2,28 +2,43 @@ interface InfinityLogoProps {
   className?: string;
 }
 
-export function InfinityLogo({ className = 'h-7 w-7' }: InfinityLogoProps) {
+export function InfinityLogo({ className = 'h-9 w-9' }: InfinityLogoProps) {
   return (
     <svg
-      viewBox="0 0 48 28"
+      viewBox="0 0 1024 1024"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="iv-infinity-grad" x1="2" y1="14" x2="46" y2="14" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#3B82F6" />
-          <stop offset="50%" stopColor="#818CF8" />
-          <stop offset="100%" stopColor="#F43F5E" />
+        <radialGradient id="nx-logo-glow" cx="50%" cy="50%" r="48%">
+          <stop offset="0%" stopColor="#1E293B" stopOpacity="0.72" />
+          <stop offset="55%" stopColor="#131B29" stopOpacity="0.32" />
+          <stop offset="100%" stopColor="#0D1117" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="nx-logo-grad" x1="184" y1="382" x2="840" y2="642" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="52%" stopColor="#5B9DF9" />
+          <stop offset="100%" stopColor="#818CF8" />
+        </linearGradient>
+        <linearGradient id="nx-logo-play" x1="664" y1="468" x2="748" y2="556" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#BAE6FD" />
+          <stop offset="100%" stopColor="#38BDF8" />
         </linearGradient>
       </defs>
+      <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="#0D1117" />
+      <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#nx-logo-glow)" />
       <path
-        d="M13.5 6C8.80558 6 5 9.58172 5 14C5 18.4183 8.80558 22 13.5 22C18.5 22 21.5 17.2 24 14C26.5 10.8 29.5 6 34.5 6C39.1944 6 43 9.58172 43 14C43 18.4183 39.1944 22 34.5 22C29.5 22 26.5 17.2 24 14C21.5 10.8 18.5 6 13.5 6Z"
-        stroke="url(#iv-infinity-grad)"
-        strokeWidth="4.2"
+        d="M 326 382 C 254 382 200 439 200 512 C 200 585 254 642 326 642 C 402 642 462 568 512 512 C 562 456 622 382 698 382 C 770 382 824 439 824 512 C 824 585 770 642 698 642 C 622 642 562 568 512 512 C 462 456 402 382 326 382 Z"
+        stroke="url(#nx-logo-grad)"
+        strokeWidth="62"
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+      <path
+        d="M 672 470 Q 672 460 681 465 L 744 504 Q 752 512 744 520 L 681 559 Q 672 564 672 554 Z"
+        fill="url(#nx-logo-play)"
       />
     </svg>
   );

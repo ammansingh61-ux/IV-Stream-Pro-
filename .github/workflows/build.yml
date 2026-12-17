@@ -20,9 +20,9 @@ jobs:
       - name: Install dependencies and Capacitor
         run: |
           npm install --legacy-peer-deps
-          npm install @capacitor/core @capacitor/cli @capacitor/android capacitor-video-player --legacy-peer-deps
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/status-bar @capacitor/assets capacitor-video-player --legacy-peer-deps
           npm run build
-      - name: Create Config and Add Android
+      - name: Create Config, Add Android, and Generate Infinity Icon
         run: |
           cat << 'EOF' > capacitor.config.json
           {
@@ -32,10 +32,16 @@ jobs:
             "server": {
               "androidScheme": "http",
               "cleartext": true
+            },
+            "plugins": {
+              "CapacitorHttp": {
+                "enabled": true
+              }
             }
           }
           EOF
           npx cap add android
+          npx capacitor-assets generate --android || true
           sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' android/app/src/main/AndroidManifest.xml
           npx cap sync
       - name: Build Debug APK

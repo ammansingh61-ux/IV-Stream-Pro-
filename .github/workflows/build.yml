@@ -20,8 +20,9 @@ jobs:
       - name: Install dependencies and Capacitor
         run: |
           npm install --legacy-peer-deps
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/assets capacitor-video-player sharp --legacy-peer-deps
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets capacitor-video-player sharp --legacy-peer-deps
           npm run build
+
       - name: Generate Crisp 1024x1024 Icon
         run: |
           mkdir -p assets

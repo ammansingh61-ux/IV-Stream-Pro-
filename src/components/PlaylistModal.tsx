@@ -44,6 +44,11 @@ interface PlaylistModalProps {
     epgUrl?: string;
     useProxy: boolean;
   }) => void;
+  onStartM3uFileConnect: (payload: {
+    name: string;
+    content: string;
+    useProxy: boolean;
+  }) => void;
   onSwitchPlaylist: (playlistId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   onToggleProxy: (playlistId: string) => void;
@@ -71,6 +76,7 @@ export function PlaylistModal({
   onPlaylistUpdated,
   onStartXtreamConnect,
   onStartM3uUrlConnect,
+  onStartM3uFileConnect,
   onSwitchPlaylist,
   onDeletePlaylist,
   onToggleProxy,
@@ -185,36 +191,19 @@ export function PlaylistModal({
     setRawM3uText(text);
   };
 
-  const handleM3uFileSubmit = async (e: FormEvent) => {
+  const handleM3uFileSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    setStatusMessage('Parsing M3U channels and categories...');
-    setLoading(true);
-    try {
-      const playlistId = `m3u-file-${Date.now()}`;
-      const parsed = await parseM3USource({
-        content: rawM3uText,
-        playlistId,
-      });
-
-      const profile: PlaylistProfile = {
-        id: playlistId,
-        name: fileNameLabel.trim() || 'Local M3U List',
-        sourceType: 'm3u_file',
-        useProxy: fileProxy,
-        lastSynced: Date.now(),
-        categories: parsed.categories,
-        counts: parsed.counts,
-      };
-
-      onPlaylistAdded(profile, parsed.items);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to parse M3U content.');
-      setStatusMessage(null);
-    } finally {
-      setLoading(false);
+    if (!rawM3uText.trim()) {
+      setError('Please select an M3U file or paste playlist content.');
+      return;
     }
+    onStartM3uFileConnect({
+      name: fileNameLabel.trim() || 'Local M3U List',
+      content: rawM3uText,
+      useProxy: fileProxy,
+    });
+    onClose();
   };
 
   const handleRefreshPlaylist = async (pl: PlaylistProfile) => {

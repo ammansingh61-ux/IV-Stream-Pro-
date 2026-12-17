@@ -24,10 +24,12 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Scaling,
   Search,
   Settings,
   Shield,
   Square,
+  Sun,
   Upload,
   Volume2,
   VolumeX,
@@ -55,6 +57,15 @@ type StreamFormatMode = 'auto' | 'shaka' | 'hls' | 'mpegts' | 'mp4' | 'transcode
 type EnginePreference = 'primary' | 'secondary';
 type TracksTab = 'video' | 'audio' | 'text';
 type SubSize = 'sm' | 'md' | 'lg';
+type AspectMode = 'fit' | 'fill' | 'stretch' | '16:9' | '4:3';
+
+const ASPECT_MODES: Array<{ id: AspectMode; shortLabel: string; label: string }> = [
+  { id: 'fit', shortLabel: 'Fit', label: 'Fit (Original)' },
+  { id: 'fill', shortLabel: 'Fill', label: 'Fill / Zoom' },
+  { id: 'stretch', shortLabel: 'Stretch', label: 'Stretch' },
+  { id: '16:9', shortLabel: '16:9', label: '16:9 Force' },
+  { id: '4:3', shortLabel: '4:3', label: '4:3 Force' },
+];
 
 interface SubtitleCue {
   start: number;
@@ -444,11 +455,23 @@ export function VideoPlayerModal({
   const lockHintTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const waitingTimerRef = useRef<number | null>(null);
+  const aspectBadgeTimerRef = useRef<number | null>(null);
+  const gestureHudTimerRef = useRef<number | null>(null);
   const hasPlaybackStartedRef = useRef(false);
   const lastProgressTimeRef = useRef(0);
   const lastDecodedFramesRef = useRef(0);
   const mseErrorCleanupRef = useRef<(() => void) | null>(null);
   const lastTapRef = useRef<{ time: number; x: number } | null>(null);
+  const suppressNextStageClickRef = useRef(false);
+  const gestureStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    zone: 'left' | 'right' | 'center';
+    activated: boolean;
+    initialValue: number;
+    stageHeight: number;
+  } | null>(null);
 
   initialProgressRef.current = initialProgressSeconds;
   resumeEnabledRef.current = settings.resumeVodProgress;
@@ -479,7 +502,16 @@ export function VideoPlayerModal({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [objectCover, setObjectCover] = useState(settings.defaultAspect === 'fill');
+  const [aspectMode, setAspectMode] = useState<AspectMode>(
+    settings.defaultAspect === 'fill' ? 'fill' : 'fit'
+  );
+  const [aspectBadge, setAspectBadge] = useState<string | null>(null);
+  const [brightness, setBrightness] = useState(1);
+  const [volumeLevel, setVolumeLevel] = useState(1);
+  const [gestureHud, setGestureHud] = useState<{
+    type: 'brightness' | 'volume';
+    percent: number;
+  } | null>(null);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -1803,14 +1835,52 @@ export function VideoPlayerModal({
 
   useEffect(() => {
     revealHud();
+    if (videoRef.current) {
+      setVolumeLevel(videoRef.current.volume);
+    }
     return () => {
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
       if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);
       if (seekFlashTimerRef.current) window.clearTimeout(seekFlashTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (waitingTimerRef.current) window.clearTimeout(waitingTimerRef.current);
+      if (aspectBadgeTimerRef.current) window.clearTimeout(aspectBadgeTimerRef.current);
+      if (gestureHudTimerRef.current) window.clearTimeout(gestureHudTimerRef.current);
     };
   }, [revealHud]);
+
+  const cycleAspectMode = useCallback(() => {
+    setAspectMode((prev) => {
+      const idx = ASPECT_MODES.findIndex((m) => m.id === prev);
+      const next = ASPECT_MODES[(idx + 1) % ASPECT_MODES.length];
+      setAspectBadge(next.label);
+      if (aspectBadgeTimerRef.current) window.clearTimeout(aspectBadgeTimerRef.current);
+      aspectBadgeTimerRef.current = window.setTimeout(() => setAspectBadge(null), 1800);
+      return next.id;
+    });
+    revealHud();
+  }, [revealHud]);
+
+  const applyNativeBrightness = useCallback((val: number) => {
+    try {
+      const plugins = (
+        window as unknown as {
+          Capacitor?: {
+            Plugins?: Record<
+              string,
+              { setBrightness?: (opts: { brightness: number }) => Promise<void> }
+            >;
+          };
+        }
+      ).Capacitor?.Plugins;
+      const plugin = plugins?.ScreenBrightness;
+      if (plugin && typeof plugin.setBrightness === 'function') {
+        void plugin.setBrightness({ brightness: val });
+      }
+    } catch {
+      // Ignore if native plugin is unavailable
+    }
+  }, []);
 
   const barsVisible =
     !isLocked &&
@@ -1821,7 +1891,114 @@ export function VideoPlayerModal({
       subSearchOpen ||
       showChannelsDrawer);
 
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isLocked || errorMsg || tracksDialogOpen || subSearchOpen || showChannelsDrawer) {
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('[data-player-ui="true"]')) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
+    const zone: 'left' | 'right' | 'center' =
+      relX <= 0.45 ? 'left' : relX >= 0.55 ? 'right' : 'center';
+
+    if (zone === 'center') {
+      gestureStateRef.current = null;
+      return;
+    }
+
+    gestureStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      zone,
+      activated: false,
+      initialValue:
+        zone === 'left' ? brightness : (videoRef.current?.volume ?? volumeLevel),
+      stageHeight: Math.max(rect.height, 240),
+    };
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = gestureStateRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+
+    if (!g.activated) {
+      if (Math.abs(dx) >= 15 && Math.abs(dx) > Math.abs(dy)) {
+        gestureStateRef.current = null;
+        return;
+      }
+      if (Math.abs(dy) < 15) return;
+      g.activated = true;
+      suppressNextStageClickRef.current = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failure
+      }
+    }
+
+    if (gestureHudTimerRef.current) {
+      window.clearTimeout(gestureHudTimerRef.current);
+      gestureHudTimerRef.current = null;
+    }
+
+    const sensitivity = Math.max(180, g.stageHeight * 0.55);
+    const deltaRatio = -dy / sensitivity;
+
+    if (g.zone === 'left') {
+      const nextBrightness = Math.max(0.2, Math.min(1, g.initialValue + deltaRatio));
+      setBrightness(nextBrightness);
+      applyNativeBrightness(nextBrightness);
+      setGestureHud({
+        type: 'brightness',
+        percent: Math.round(nextBrightness * 100),
+      });
+    } else if (g.zone === 'right') {
+      const nextVol = Math.max(0, Math.min(1, g.initialValue + deltaRatio));
+      setVolumeLevel(nextVol);
+      const video = videoRef.current;
+      if (video) {
+        video.volume = nextVol;
+        if (nextVol > 0 && video.muted) {
+          video.muted = false;
+          setIsMuted(false);
+        } else if (nextVol === 0) {
+          setIsMuted(true);
+        }
+      }
+      setGestureHud({
+        type: 'volume',
+        percent: Math.round(nextVol * 100),
+      });
+    }
+  };
+
+  const handleStagePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = gestureStateRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    gestureStateRef.current = null;
+
+    if (g.activated) {
+      gestureHudTimerRef.current = window.setTimeout(() => {
+        setGestureHud(null);
+      }, 750);
+      window.setTimeout(() => {
+        suppressNextStageClickRef.current = false;
+      }, 100);
+    }
+  };
+
   const handleVideoStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (suppressNextStageClickRef.current) {
+      suppressNextStageClickRef.current = false;
+      return;
+    }
+
     if (isLocked) {
       setShowUnlockHint(true);
       if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);
@@ -1882,10 +2059,14 @@ export function VideoPlayerModal({
       />
 
       <div
-        className="relative flex-1 flex items-center justify-center overflow-hidden bg-black"
+        className="relative flex-1 flex items-center justify-center overflow-hidden bg-black touch-none"
         onMouseMove={() => {
           if (!isLocked && isPlaying) revealHud();
         }}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={handleStagePointerEnd}
+        onPointerCancel={handleStagePointerEnd}
         onClick={handleVideoStageClick}
       >
         <video
@@ -2009,10 +2190,44 @@ export function VideoPlayerModal({
               setErrorMsg(reason);
             }
           }}
-          className={`h-full w-full transition-opacity duration-200 ${
+          onVolumeChange={(e) => {
+            setVolumeLevel(e.currentTarget.volume);
+            setIsMuted(e.currentTarget.muted);
+          }}
+          style={{
+            filter: brightness < 0.99 ? `brightness(${brightness})` : undefined,
+            ...(aspectMode === '16:9'
+              ? {
+                  width: 'min(100vw, calc(100vh * 16 / 9))',
+                  height: 'min(100vh, calc(100vw * 9 / 16))',
+                }
+              : aspectMode === '4:3'
+                ? {
+                    width: 'min(100vw, calc(100vh * 4 / 3))',
+                    height: 'min(100vh, calc(100vw * 3 / 4))',
+                  }
+                : undefined),
+          }}
+          className={`transition-opacity duration-200 ${
             videoDisabled ? 'opacity-0' : 'opacity-100'
-          } ${objectCover ? 'object-cover' : 'object-contain'}`}
+          } ${
+            aspectMode === 'fit'
+              ? 'h-full w-full object-contain'
+              : aspectMode === 'fill'
+                ? 'h-full w-full object-cover'
+                : aspectMode === 'stretch'
+                  ? 'h-full w-full object-fill'
+                  : 'object-fill'
+          }`}
         />
+
+        {/* Brightness Scrim Overlay (guarantees dimming on hardware video layers) */}
+        {brightness < 0.99 && (
+          <div
+            className="pointer-events-none absolute inset-0 bg-black transition-opacity duration-75"
+            style={{ opacity: Math.max(0, (1 - brightness) * 0.85) }}
+          />
+        )}
 
         {videoDisabled && !errorMsg && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-slate-400">
@@ -2053,6 +2268,43 @@ export function VideoPlayerModal({
           </div>
         )}
 
+        {/* Aspect Ratio / Screen Fit Badge */}
+        {aspectBadge && (
+          <div className="pointer-events-none absolute top-20 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-white/15 bg-black/80 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+            Screen Fit: {aspectBadge}
+          </div>
+        )}
+
+        {/* Vertical Brightness & Volume Swipe Gesture HUD */}
+        {gestureHud && (
+          <div
+            className={`pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 flex flex-col items-center gap-2.5 rounded-2xl border border-white/15 bg-black/80 px-3.5 py-4 shadow-2xl backdrop-blur-md ${
+              gestureHud.type === 'brightness' ? 'left-6 sm:left-12' : 'right-6 sm:right-12'
+            }`}
+          >
+            {gestureHud.type === 'brightness' ? (
+              <Sun className="h-5 w-5 text-amber-300" />
+            ) : gestureHud.percent === 0 ? (
+              <VolumeX className="h-5 w-5 text-rose-400" />
+            ) : (
+              <Volume2 className="h-5 w-5 text-blue-400" />
+            )}
+            <div className="relative h-32 w-2 overflow-hidden rounded-full bg-white/20">
+              <div
+                className={`absolute bottom-0 inset-x-0 rounded-full ${
+                  gestureHud.type === 'brightness'
+                    ? 'bg-gradient-to-t from-amber-500 to-amber-300'
+                    : 'bg-gradient-to-t from-blue-600 to-cyan-400'
+                }`}
+                style={{ height: `${gestureHud.percent}%` }}
+              />
+            </div>
+            <span className="font-mono text-xs font-bold tabular-nums text-white">
+              {gestureHud.percent}%
+            </span>
+          </div>
+        )}
+
         {/* Toast Notification */}
         {playerToast && (
           <div
@@ -2080,6 +2332,7 @@ export function VideoPlayerModal({
         {isLocked && showUnlockHint && (
           <button
             type="button"
+            data-player-ui="true"
             onClick={(e) => {
               e.stopPropagation();
               setIsLocked(false);
@@ -2095,6 +2348,7 @@ export function VideoPlayerModal({
 
         {/* Top Player Overlay Bar */}
         <div
+          data-player-ui="true"
           onClick={(e) => e.stopPropagation()}
           className={`absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/90 via-black/60 to-transparent px-4 pt-3 pb-6 sm:px-6 transition-opacity duration-200 ${
             barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
@@ -2246,6 +2500,7 @@ export function VideoPlayerModal({
 
         {/* Bottom Player Overlay Bar */}
         <div
+          data-player-ui="true"
           onClick={(e) => e.stopPropagation()}
           className={`absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-4 pt-8 pb-3 sm:px-6 space-y-2.5 transition-opacity duration-200 ${
             barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
@@ -2451,10 +2706,13 @@ export function VideoPlayerModal({
 
               <button
                 type="button"
-                onClick={() => setObjectCover((c) => !c)}
-                className="min-h-[38px] rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-slate-200 hover:bg-white/15"
+                onClick={cycleAspectMode}
+                title="Cycle Screen Fit / Aspect Ratio"
+                aria-label="Screen Fit"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-2.5 sm:px-3 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
               >
-                {objectCover ? 'Fill' : 'Fit'}
+                <Scaling className="h-3.5 w-3.5 text-blue-400" />
+                <span>{ASPECT_MODES.find((m) => m.id === aspectMode)?.shortLabel ?? 'Fit'}</span>
               </button>
 
               <button
@@ -2485,6 +2743,7 @@ export function VideoPlayerModal({
         {/* Error Overlay */}
         {errorMsg && (
           <div
+            data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
             className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 p-6"
           >
@@ -2585,6 +2844,7 @@ export function VideoPlayerModal({
         {/* Slide-Out Channel Zapper & Live EPG Overlay Drawer */}
         {showChannelsDrawer && (
           <div
+            data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
             className="absolute inset-y-0 right-0 z-30 w-80 max-w-full border-l border-white/10 bg-[#0B0E14]/90 backdrop-blur-lg flex flex-col"
           >
@@ -2643,6 +2903,7 @@ export function VideoPlayerModal({
         {/* "Select tracks" Dialog (Video | Audio | Text tabs) */}
         {tracksDialogOpen && (
           <div
+            data-player-ui="true"
             onClick={(e) => {
               e.stopPropagation();
               if (e.target === e.currentTarget) setTracksDialogOpen(false);
@@ -2918,6 +3179,7 @@ export function VideoPlayerModal({
         {/* Online Subtitle Search Modal */}
         {subSearchOpen && (
           <div
+            data-player-ui="true"
             onClick={(e) => {
               e.stopPropagation();
               if (e.target === e.currentTarget) setSubSearchOpen(false);

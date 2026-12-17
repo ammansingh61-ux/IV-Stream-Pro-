@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { AlertCircle, Loader2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
 import { HomeView } from './components/HomeView';
 import { MediaCatalogView } from './components/MediaCatalogView';
@@ -130,10 +130,13 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [isRefreshingPlaylist, setIsRefreshingPlaylist] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{
-    message: string;
+    stage: string;
+    percent: number;
+    completed?: boolean;
     error?: string;
   } | null>(null);
   const syncAbortRef = useRef<AbortController | null>(null);
+  const syncDoneTimerRef = useRef<number | null>(null);
   const activePlaylistIdRef = useRef(activePlaylistId);
   activePlaylistIdRef.current = activePlaylistId;
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
@@ -422,7 +425,28 @@ export default function App() {
     });
   };
 
+  const clearSyncDoneTimer = () => {
+    if (syncDoneTimerRef.current) {
+      window.clearTimeout(syncDoneTimerRef.current);
+      syncDoneTimerRef.current = null;
+    }
+  };
+
+  const showPlaylistReadyToast = () => {
+    clearSyncDoneTimer();
+    setSyncStatus({
+      stage: 'Playlist Ready',
+      percent: 100,
+      completed: true,
+    });
+    syncDoneTimerRef.current = window.setTimeout(() => {
+      setSyncStatus((curr) => (curr?.completed ? null : curr));
+      syncDoneTimerRef.current = null;
+    }, 3000);
+  };
+
   const handleCancelBackgroundSync = () => {
+    clearSyncDoneTimer();
     syncAbortRef.current?.abort();
     syncAbortRef.current = null;
     setSyncStatus(null);
@@ -435,12 +459,17 @@ export default function App() {
     password: string;
     useProxy: boolean;
   }) => {
+    clearSyncDoneTimer();
     syncAbortRef.current?.abort();
     const controller = new AbortController();
     syncAbortRef.current = controller;
 
+    // Immediately switch active screen to Home tab
+    setSettingsOpen(false);
+    setActiveTab('home');
+
     const playlistId = `xtream-${Date.now()}`;
-    setSyncStatus({ message: 'Connecting to Xtream & loading Live TV...' });
+    setSyncStatus({ stage: 'Connecting portal...', percent: 2 });
 
     void (async () => {
       try {
@@ -453,7 +482,12 @@ export default function App() {
             password: payload.password,
             useProxy: payload.useProxy,
           },
-          controller.signal
+          controller.signal,
+          ({ percent, stage }) => {
+            if (!controller.signal.aborted) {
+              setSyncStatus({ stage, percent });
+            }
+          }
         );
         if (controller.signal.aborted) return;
 
@@ -462,18 +496,23 @@ export default function App() {
         setActivePlaylistId(profile.id);
         setItems(liveItems);
         setSelectedCategoryId('all');
-        if (liveItems.length > 0) {
-          setActiveTab('live');
-        } else {
-          setActiveTab('home');
-        }
 
         setSyncStatus({
-          message: 'Live TV loaded · Syncing Movies & Series in background...',
+          stage: 'Syncing Movies...',
+          percent: 38,
         });
 
         const { items: fullItems, categories: fullCategories } =
-          await fetchXtreamVodAndSeries(profile, liveItems, controller.signal);
+          await fetchXtreamVodAndSeries(
+            profile,
+            liveItems,
+            controller.signal,
+            ({ percent, stage }) => {
+              if (!controller.signal.aborted) {
+                setSyncStatus({ stage, percent });
+              }
+            }
+          );
         if (controller.signal.aborted) return;
 
         const finalProfile: PlaylistProfile = {
@@ -495,11 +534,12 @@ export default function App() {
         if (activePlaylistIdRef.current === finalProfile.id) {
           setItems(fullItems);
         }
-        setSyncStatus(null);
+        showPlaylistReadyToast();
       } catch (err) {
         if (controller.signal.aborted) return;
         setSyncStatus({
-          message: '',
+          stage: '',
+          percent: 0,
           error: err instanceof Error ? err.message : 'Failed to connect to Xtream server.',
         });
       } finally {
@@ -516,18 +556,28 @@ export default function App() {
     epgUrl?: string;
     useProxy: boolean;
   }) => {
+    clearSyncDoneTimer();
     syncAbortRef.current?.abort();
     const controller = new AbortController();
     syncAbortRef.current = controller;
 
+    // Immediately switch active screen to Home tab
+    setSettingsOpen(false);
+    setActiveTab('home');
+
     const playlistId = `m3u-${Date.now()}`;
-    setSyncStatus({ message: 'Syncing playlist in background...' });
+    setSyncStatus({ stage: 'Downloading M3U playlist...', percent: 5 });
 
     void (async () => {
       try {
         const parsed = await parseM3USource(
           { url: payload.url, playlistId },
-          controller.signal
+          controller.signal,
+          ({ percent, stage }) => {
+            if (!controller.signal.aborted) {
+              setSyncStatus({ stage, percent });
+            }
+          }
         );
         if (controller.signal.aborted) return;
 
@@ -550,13 +600,81 @@ export default function App() {
           counts: parsed.counts,
         };
 
-        await handlePlaylistAdded(profile, parsed.items);
-        setSyncStatus(null);
+        setSyncStatus({ stage: 'Saving playlist library...', percent: 96 });
+        await savePlaylistItemsToCache(profile.id, parsed.items);
+        setPlaylists((prev) => [profile, ...prev]);
+        setActivePlaylistId(profile.id);
+        setItems(parsed.items);
+        setSelectedCategoryId('all');
+        showPlaylistReadyToast();
       } catch (err) {
         if (controller.signal.aborted) return;
         setSyncStatus({
-          message: '',
+          stage: '',
+          percent: 0,
           error: err instanceof Error ? err.message : 'Failed to load M3U playlist.',
+        });
+      } finally {
+        if (syncAbortRef.current === controller) {
+          syncAbortRef.current = null;
+        }
+      }
+    })();
+  };
+
+  const handleStartM3uFileConnect = (payload: {
+    name: string;
+    content: string;
+    useProxy: boolean;
+  }) => {
+    clearSyncDoneTimer();
+    syncAbortRef.current?.abort();
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+
+    // Immediately switch active screen to Home tab
+    setSettingsOpen(false);
+    setActiveTab('home');
+
+    const playlistId = `m3u-file-${Date.now()}`;
+    setSyncStatus({ stage: 'Reading M3U playlist...', percent: 10 });
+
+    void (async () => {
+      try {
+        const parsed = await parseM3USource(
+          { content: payload.content, playlistId },
+          controller.signal,
+          ({ percent, stage }) => {
+            if (!controller.signal.aborted) {
+              setSyncStatus({ stage, percent });
+            }
+          }
+        );
+        if (controller.signal.aborted) return;
+
+        const profile: PlaylistProfile = {
+          id: playlistId,
+          name: payload.name || 'Local M3U List',
+          sourceType: 'm3u_file',
+          useProxy: payload.useProxy,
+          lastSynced: Date.now(),
+          categories: parsed.categories,
+          counts: parsed.counts,
+        };
+
+        setSyncStatus({ stage: 'Saving playlist library...', percent: 96 });
+        await savePlaylistItemsToCache(profile.id, parsed.items);
+        setPlaylists((prev) => [profile, ...prev]);
+        setActivePlaylistId(profile.id);
+        setItems(parsed.items);
+        setSelectedCategoryId('all');
+        showPlaylistReadyToast();
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setSyncStatus({
+          stage: '',
+          percent: 0,
+          error: err instanceof Error ? err.message : 'Failed to parse M3U content.',
         });
       } finally {
         if (syncAbortRef.current === controller) {
@@ -683,47 +801,88 @@ export default function App() {
       />
 
       {syncStatus && (
-        <div className="mx-auto max-w-7xl px-4 pt-2.5 sm:px-6">
+        <div
+          className={`pointer-events-none fixed left-1/2 z-40 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 ${
+            Capacitor.isNativePlatform() ? 'top-24' : 'top-[4.25rem]'
+          }`}
+        >
           {syncStatus.error ? (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2 text-xs text-rose-200">
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                <span className="truncate">{syncStatus.error}</span>
+            <div className="pointer-events-auto rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                  <span className="truncate font-medium">{syncStatus.error}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSyncStatus(null);
+                      setConnectModalTab('xtream');
+                    }}
+                    className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/40"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncStatus(null)}
+                    aria-label="Dismiss error"
+                    className="flex h-6 w-6 items-center justify-center rounded-lg text-rose-300 hover:bg-white/10"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+            </div>
+          ) : syncStatus.completed ? (
+            <div className="pointer-events-auto rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="truncate font-semibold">
+                    Playlist Ready (100%)
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
+                    clearSyncDoneTimer();
                     setSyncStatus(null);
-                    setConnectModalTab('xtream');
                   }}
-                  className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/40"
-                >
-                  Retry
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSyncStatus(null)}
-                  aria-label="Dismiss error"
-                  className="flex h-6 w-6 items-center justify-center rounded-lg text-rose-300 hover:bg-white/10"
+                  aria-label="Dismiss notification"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg text-emerald-300 hover:bg-white/10"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div className="h-full w-full rounded-full bg-emerald-400" />
+              </div>
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-500/12 px-3.5 py-2 text-xs text-blue-200">
-              <div className="flex items-center gap-2 min-w-0">
-                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-blue-400" />
-                <span className="truncate font-medium">{syncStatus.message}</span>
+            <div className="pointer-events-auto rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-2.5 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-blue-400" />
+                  <span className="truncate font-semibold">
+                    {syncStatus.stage} {syncStatus.percent}%
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelBackgroundSync}
+                  className="shrink-0 rounded-lg border border-blue-400/30 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-100 hover:bg-blue-600/35"
+                >
+                  Cancel
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleCancelBackgroundSync}
-                className="shrink-0 rounded-lg border border-blue-400/30 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-100 hover:bg-blue-600/35"
-              >
-                Cancel
-              </button>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-300"
+                  style={{ width: `${Math.max(4, Math.min(100, syncStatus.percent))}%` }}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -797,6 +956,7 @@ export default function App() {
           onPlaylistUpdated={handlePlaylistUpdated}
           onStartXtreamConnect={handleStartXtreamConnect}
           onStartM3uUrlConnect={handleStartM3uUrlConnect}
+          onStartM3uFileConnect={handleStartM3uFileConnect}
           onSwitchPlaylist={(id) => {
             setActivePlaylistId(id);
             setSelectedCategoryId('all');

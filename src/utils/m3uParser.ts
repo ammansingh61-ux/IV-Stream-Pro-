@@ -219,6 +219,138 @@ export function parseM3UContent(content: string, playlistId: string): ParsedM3UR
   };
 }
 
+export async function parseM3UContentAsync(
+  content: string,
+  playlistId: string,
+  onProgress?: (percent: number, parsedCount: number) => void,
+  signal?: AbortSignal
+): Promise<ParsedM3UResult> {
+  const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const totalLines = Math.max(lines.length, 1);
+  const items: MediaItem[] = [];
+  const categoryMap = new Map<string, CategoryItem>();
+
+  let currentExtInf: string | null = null;
+  let currentGroupOverride: string | null = null;
+  let channelIdx = 0;
+  const CHUNK_SIZE = 1500;
+  let lastReportedPct = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0 && i % CHUNK_SIZE === 0) {
+      if (signal?.aborted) {
+        throw new DOMException('Request cancelled', 'AbortError');
+      }
+      const pct = Math.min(99, Math.round((i / totalLines) * 100));
+      if (pct !== lastReportedPct) {
+        lastReportedPct = pct;
+        onProgress?.(pct, channelIdx);
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    }
+
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    if (line.startsWith('#EXTM3U')) {
+      continue;
+    }
+
+    if (line.startsWith('#EXTINF:')) {
+      currentExtInf = line;
+      currentGroupOverride = null;
+      continue;
+    }
+
+    if (line.startsWith('#EXTGRP:')) {
+      currentGroupOverride = line.slice('#EXTGRP:'.length).trim();
+      continue;
+    }
+
+    if (line.startsWith('#')) {
+      continue;
+    }
+
+    if (/^https?:\/\//i.test(line) || line.startsWith('/')) {
+      channelIdx += 1;
+      const info = currentExtInf || '';
+      const commaIdx = info.lastIndexOf(',');
+      const rawTitle = commaIdx !== -1 ? info.slice(commaIdx + 1).trim() : '';
+
+      const tvgId = extractAttr(info, 'tvg-id');
+      const tvgName = extractAttr(info, 'tvg-name');
+      const tvgLogo = extractAttr(info, 'tvg-logo');
+      const groupTitle =
+        currentGroupOverride || extractAttr(info, 'group-title') || 'Uncategorized';
+
+      const displayName = rawTitle || tvgName || `Channel ${channelIdx}`;
+      const mediaType = classifyMediaType(line, displayName, groupTitle);
+      const isSports = detectIsSports(displayName, groupTitle);
+
+      const categoryKey = `${mediaType}:${sanitizeId(groupTitle)}`;
+      const existingCat = categoryMap.get(categoryKey);
+      if (existingCat) {
+        existingCat.count += 1;
+        if (isSports) existingCat.isSports = true;
+      } else {
+        categoryMap.set(categoryKey, {
+          id: categoryKey,
+          name: groupTitle,
+          type: mediaType,
+          count: 1,
+          isSports,
+        });
+      }
+
+      const yearMatch = displayName.match(/\b(19\d{2}|20\d{2})\b/);
+      const extMatch = line.match(/\.([a-z0-9]{2,5})(\?|$)/i);
+
+      items.push({
+        id: `${playlistId}-${mediaType}-${channelIdx}`,
+        playlistId,
+        type: mediaType,
+        name: displayName,
+        streamUrl: line,
+        channelNumber: channelIdx,
+        logo: tvgLogo,
+        categoryId: categoryKey,
+        categoryName: groupTitle,
+        isSports,
+        tvgId,
+        epgChannelId: tvgId,
+        year: yearMatch ? yearMatch[1] : undefined,
+        containerExtension: extMatch ? extMatch[1].toLowerCase() : undefined,
+      });
+
+      currentExtInf = null;
+      currentGroupOverride = null;
+    }
+  }
+
+  onProgress?.(100, channelIdx);
+
+  const categories = Array.from(categoryMap.values()).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+
+  let live = 0;
+  let movie = 0;
+  let series = 0;
+  let sports = 0;
+  for (const item of items) {
+    if (item.type === 'live') live += 1;
+    else if (item.type === 'movie') movie += 1;
+    else if (item.type === 'series') series += 1;
+    if (item.isSports) sports += 1;
+  }
+
+  return {
+    items,
+    categories,
+    counts: { live, movie, series, sports },
+  };
+}
+
 export function launchExternalVlc(streamUrl: string) {
   let rawUrl = streamUrl;
   if (streamUrl.includes('url=')) {

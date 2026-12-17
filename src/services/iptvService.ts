@@ -10,7 +10,12 @@ import type {
   XtreamServerInfo,
   XtreamUserInfo,
 } from '../types/iptv';
-import { detectIsSports, parseM3UContent } from '../utils/m3uParser';
+import { detectIsSports, parseM3UContentAsync } from '../utils/m3uParser';
+
+export interface SyncProgressUpdate {
+  percent: number;
+  stage: string;
+}
 
 const DB_NAME = 'velastream_media_cache';
 const DB_VERSION = 1;
@@ -206,12 +211,32 @@ export async function parseM3USource(
     content?: string;
     playlistId?: string;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: (update: SyncProgressUpdate) => void
 ): Promise<M3UConnectResponse> {
+  const targetId = payload.playlistId || `m3u-${Date.now()}`;
+
+  if (typeof payload.content === 'string' && payload.content.trim().length > 0) {
+    onProgress?.({ percent: 15, stage: 'Reading M3U playlist...' });
+    const parsed = await parseM3UContentAsync(
+      payload.content,
+      targetId,
+      (chunkPct) => {
+        const mapped = Math.min(95, 20 + Math.round(chunkPct * 0.75));
+        onProgress?.({ percent: mapped, stage: 'Parsing channels & VOD...' });
+      },
+      signal
+    );
+    return {
+      playlistId: targetId,
+      ...parsed,
+    };
+  }
+
   if (Capacitor.isNativePlatform()) {
-    const targetId = payload.playlistId || `m3u-${Date.now()}`;
     let rawText = typeof payload.content === 'string' ? payload.content : '';
     if (payload.url && !rawText) {
+      onProgress?.({ percent: 10, stage: 'Downloading M3U playlist...' });
       const response = await withRequestTimeout(
         CapacitorHttp.get({
           url: payload.url.trim(),
@@ -232,6 +257,7 @@ export async function parseM3USource(
           `Playlist server returned HTTP ${response.status} for ${payload.url}`
         );
       }
+      onProgress?.({ percent: 40, stage: 'Parsing channels & groups...' });
       rawText =
         typeof response.data === 'string'
           ? response.data
@@ -245,23 +271,34 @@ export async function parseM3USource(
     if (!rawText || rawText.trim().length === 0) {
       throw new Error('Playlist content is empty.');
     }
-    const parsed = parseM3UContent(rawText, targetId);
+    const parsed = await parseM3UContentAsync(
+      rawText,
+      targetId,
+      (chunkPct) => {
+        const mapped = Math.min(95, 40 + Math.round(chunkPct * 0.55));
+        onProgress?.({ percent: mapped, stage: 'Parsing channels & groups...' });
+      },
+      signal
+    );
     return {
       playlistId: targetId,
       ...parsed,
     };
   }
 
+  onProgress?.({ percent: 15, stage: 'Downloading M3U playlist...' });
   const res = await fetch('/api/m3u/parse', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     signal,
   });
+  onProgress?.({ percent: 75, stage: 'Parsing channels & groups...' });
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data.error || 'Failed to parse M3U playlist.');
   }
+  onProgress?.({ percent: 92, stage: 'Saving playlist library...' });
   return data as M3UConnectResponse;
 }
 
@@ -615,19 +652,19 @@ export async function connectXtreamLiveFirst(
     password: string;
     useProxy: boolean;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: (update: SyncProgressUpdate) => void
 ): Promise<{
   profile: PlaylistProfile;
   liveItems: MediaItem[];
 }> {
-  let normalizedServerUrl = params.serverUrl;
   let accountInfo: XtreamUserInfo;
   let serverInfo: XtreamServerInfo;
   let initialCategories: CategoryItem[] = [];
 
   if (Capacitor.isNativePlatform()) {
+    onProgress?.({ percent: 8, stage: 'Authenticating portal...' });
     const base = normalizeXtreamBase(params.serverUrl);
-    normalizedServerUrl = base;
     const authParams = new URLSearchParams({
       username: params.username,
       password: params.password,
@@ -660,9 +697,33 @@ export async function connectXtreamLiveFirst(
     accountInfo = parsedAuth.accountInfo;
     serverInfo = parsedAuth.serverInfo;
 
+    onProgress?.({ percent: 15, stage: 'Syncing Live TV...' });
+    let liveStepPct = 15;
     const [liveCatsRaw, liveList] = await Promise.all([
-      callXtreamAction(base, params.username, params.password, 'get_live_categories', signal, 15000),
-      callXtreamAction(base, params.username, params.password, 'get_live_streams', signal, 30000),
+      callXtreamAction(
+        base,
+        params.username,
+        params.password,
+        'get_live_categories',
+        signal,
+        15000
+      ).then((res) => {
+        liveStepPct += 7;
+        onProgress?.({ percent: liveStepPct, stage: 'Syncing Live TV...' });
+        return res;
+      }),
+      callXtreamAction(
+        base,
+        params.username,
+        params.password,
+        'get_live_streams',
+        signal,
+        30000
+      ).then((res) => {
+        liveStepPct += 10;
+        onProgress?.({ percent: liveStepPct, stage: 'Syncing Live TV...' });
+        return res;
+      }),
     ]);
 
     initialCategories = mapRawCategories(liveCatsRaw as RawXtreamCategory[], 'live');
@@ -682,6 +743,7 @@ export async function connectXtreamLiveFirst(
     };
 
     const mapped = mapLiveStreamsToItems(baseProfile, liveList, initialCategories);
+    onProgress?.({ percent: 35, stage: 'Syncing Live TV...' });
     return {
       profile: {
         ...baseProfile,
@@ -698,6 +760,7 @@ export async function connectXtreamLiveFirst(
   }
 
   // Web mode: connect & fetch Live streams first
+  onProgress?.({ percent: 10, stage: 'Authenticating portal...' });
   const conn = await connectXtreamPortal(
     {
       serverUrl: params.serverUrl,
@@ -707,6 +770,7 @@ export async function connectXtreamLiveFirst(
     signal
   );
 
+  onProgress?.({ percent: 22, stage: 'Syncing Live TV...' });
   const baseProfile: PlaylistProfile = {
     id: params.playlistId,
     name: params.name || new URL(conn.normalizedServerUrl).hostname,
@@ -731,6 +795,7 @@ export async function connectXtreamLiveFirst(
     30000
   );
   const mapped = mapLiveStreamsToItems(baseProfile, liveList, conn.categories);
+  onProgress?.({ percent: 35, stage: 'Syncing Live TV...' });
 
   return {
     profile: {
@@ -750,11 +815,28 @@ export async function connectXtreamLiveFirst(
 export async function fetchXtreamVodAndSeries(
   playlist: PlaylistProfile,
   liveItems: MediaItem[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onProgress?: (update: SyncProgressUpdate) => void
 ): Promise<{ items: MediaItem[]; categories: CategoryItem[] }> {
   if (!playlist.serverUrl || !playlist.username || !playlist.password) {
     return { items: liveItems, categories: playlist.categories };
   }
+
+  let currentPct = 40;
+  let vodDone = false;
+  let seriesDone = false;
+
+  const reportStage = (delta: number) => {
+    currentPct = Math.min(92, currentPct + delta);
+    const stage = !vodDone
+      ? 'Syncing Movies...'
+      : !seriesDone
+        ? 'Syncing Series...'
+        : 'Indexing catalog...';
+    onProgress?.({ percent: currentPct, stage });
+  };
+
+  onProgress?.({ percent: 40, stage: 'Syncing Movies...' });
 
   const [vodCatsRaw, seriesCatsRaw, vodList, seriesList] = await Promise.all([
     Capacitor.isNativePlatform()
@@ -765,8 +847,14 @@ export async function fetchXtreamVodAndSeries(
           'get_vod_categories',
           signal,
           15000
-        )
-      : Promise.resolve([]),
+        ).then((res) => {
+          reportStage(6);
+          return res;
+        })
+      : Promise.resolve([]).then((res) => {
+          reportStage(6);
+          return res;
+        }),
     Capacitor.isNativePlatform()
       ? callXtreamAction(
           playlist.serverUrl,
@@ -775,8 +863,14 @@ export async function fetchXtreamVodAndSeries(
           'get_series_categories',
           signal,
           15000
-        )
-      : Promise.resolve([]),
+        ).then((res) => {
+          reportStage(6);
+          return res;
+        })
+      : Promise.resolve([]).then((res) => {
+          reportStage(6);
+          return res;
+        }),
     callXtreamAction(
       playlist.serverUrl,
       playlist.username,
@@ -784,7 +878,11 @@ export async function fetchXtreamVodAndSeries(
       'get_vod_streams',
       signal,
       45000
-    ),
+    ).then((res) => {
+      vodDone = true;
+      reportStage(20);
+      return res;
+    }),
     callXtreamAction(
       playlist.serverUrl,
       playlist.username,
@@ -792,8 +890,14 @@ export async function fetchXtreamVodAndSeries(
       'get_series',
       signal,
       45000
-    ),
+    ).then((res) => {
+      seriesDone = true;
+      reportStage(20);
+      return res;
+    }),
   ]);
+
+  onProgress?.({ percent: 94, stage: 'Saving library...' });
 
   const liveCategories = playlist.categories.filter((c) => c.type === 'live');
   const vodCategories = Capacitor.isNativePlatform()

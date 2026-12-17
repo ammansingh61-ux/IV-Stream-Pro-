@@ -32,7 +32,9 @@ import {
   savePlaylistCategoriesToCache,
   savePlaylistItemsToCache,
   savePlaylistSectionBatched,
+  syncPlaylistBackgroundEpg,
 } from './services/iptvService';
+import { logDiagnostic } from './services/diagnosticService';
 import { launchExternalVlc } from './utils/m3uParser';
 import type {
   AppSettings,
@@ -175,6 +177,8 @@ export default function App() {
     error: null,
   });
   const playerBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const settingsBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const playlistBackHandlerRef = useRef<(() => boolean) | null>(null);
   const backActionRef = useRef<() => void>(() => {});
   const lastBackPressAtRef = useRef(0);
   const exitToastTimerRef = useRef<number | null>(null);
@@ -251,6 +255,24 @@ export default function App() {
       cancelled = true;
     };
   }, [activePlaylist.id]);
+
+  // Silent background XMLTV EPG pre-cache (runs 3s after switching playlist so startup stays instant)
+  useEffect(() => {
+    if (
+      activePlaylist.id === STARTER_PLAYLIST_ID ||
+      activePlaylist.sourceType === 'm3u_file'
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void syncPlaylistBackgroundEpg(activePlaylist, controller.signal);
+    }, 3000);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activePlaylist]);
 
   const recordWatchHistory = useCallback(
     (
@@ -874,12 +896,15 @@ export default function App() {
         } else {
           showPlaylistReadyToast();
         }
+        void syncPlaylistBackgroundEpg(finalProfile, controller.signal);
       } catch (err) {
         if (controller.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : 'Failed to connect to Xtream server.';
+        logDiagnostic('error', 'playlist-sync', 'Xtream connect failed', msg);
         setSyncStatus({
           stage: '',
           percent: 0,
-          error: err instanceof Error ? err.message : 'Failed to connect to Xtream server.',
+          error: msg,
         });
       } finally {
         if (syncAbortRef.current === controller) {
@@ -923,6 +948,7 @@ export default function App() {
           };
           await handlePlaylistUpdated(updatedProfile, parsed.items);
           showPlaylistReadyToast();
+          void syncPlaylistBackgroundEpg(updatedProfile, controller.signal, true);
           return;
         }
 
@@ -1052,13 +1078,16 @@ export default function App() {
           } else {
             showPlaylistReadyToast();
           }
+          void syncPlaylistBackgroundEpg(finalProfile, controller.signal, true);
         }
       } catch (err) {
         if (controller.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : 'Failed to update playlist.';
+        logDiagnostic('error', 'playlist-sync', 'Playlist force-update failed', msg);
         setSyncStatus({
           stage: '',
           percent: 0,
-          error: err instanceof Error ? err.message : 'Failed to update playlist.',
+          error: msg,
         });
       } finally {
         if (syncAbortRef.current === controller) {
@@ -1128,12 +1157,15 @@ export default function App() {
         setItems(parsed.items);
         setSelectedCategoryId('all');
         showPlaylistReadyToast();
+        void syncPlaylistBackgroundEpg(profile, controller.signal);
       } catch (err) {
         if (controller.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : 'Failed to load M3U playlist.';
+        logDiagnostic('error', 'playlist-sync', 'M3U URL load failed', msg);
         setSyncStatus({
           stage: '',
           percent: 0,
-          error: err instanceof Error ? err.message : 'Failed to load M3U playlist.',
+          error: msg,
         });
       } finally {
         if (syncAbortRef.current === controller) {
@@ -1315,13 +1347,28 @@ export default function App() {
     []
   );
 
+  const handleRegisterSettingsBackHandler = useCallback(
+    (handler: (() => boolean) | null) => {
+      settingsBackHandlerRef.current = handler;
+    },
+    []
+  );
+
+  const handleRegisterPlaylistBackHandler = useCallback(
+    (handler: (() => boolean) | null) => {
+      playlistBackHandlerRef.current = handler;
+    },
+    []
+  );
+
   backActionRef.current = () => {
     // 1 & 2 (Player internal): MultiView, MultiView Picker, Subtitle Search, Tracks Dialog, Channels Drawer, Info Overlay
     if (playingState && playerBackHandlerRef.current?.()) {
       return;
     }
-    // 2 (App-level modals): PlaylistModal, SearchModal, MediaDetailModal
+    // 2 (App-level modals & sub-sheets): PlaylistModal, SearchModal, MediaDetailModal
     if (connectModalTab !== null) {
+      if (playlistBackHandlerRef.current?.()) return;
       setConnectModalTab(null);
       return;
     }
@@ -1333,12 +1380,13 @@ export default function App() {
       setDetailItem(null);
       return;
     }
-    // 3: Close Video Player or Settings
+    // 3: Close Video Player or Settings (with sub-section back step)
     if (playingState !== null) {
       setPlayingState(null);
       return;
     }
     if (settingsOpen) {
+      if (settingsBackHandlerRef.current?.()) return;
       setSettingsOpen(false);
       return;
     }
@@ -1505,6 +1553,7 @@ export default function App() {
             onImportBackup={handleImportBackup}
             onOpenSourcesModal={() => setConnectModalTab('manage')}
             onClose={() => setSettingsOpen(false)}
+            onRegisterBackHandler={handleRegisterSettingsBackHandler}
           />
         ) : activeTab === 'home' ? (
           <HomeView
@@ -1587,6 +1636,7 @@ export default function App() {
           onForceUpdatePlaylist={handleForceUpdatePlaylist}
           onToggleProxy={handleToggleProxy}
           defaultProxyEnabled={settings.defaultProxyEnabled}
+          onRegisterBackHandler={handleRegisterPlaylistBackHandler}
         />
       )}
 

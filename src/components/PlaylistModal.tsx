@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   AlertCircle,
@@ -62,6 +62,7 @@ interface PlaylistModalProps {
   onDeletePlaylist: (playlistId: string) => void;
   onToggleProxy: (playlistId: string) => void;
   defaultProxyEnabled?: boolean;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 function formatExpiry(exp?: string): string {
@@ -104,6 +105,7 @@ export function PlaylistModal({
   onDeletePlaylist,
   onToggleProxy,
   defaultProxyEnabled = true,
+  onRegisterBackHandler,
 }: PlaylistModalProps) {
   const isNative = Capacitor.isNativePlatform();
   const defaultProxyState = isNative ? false : defaultProxyEnabled;
@@ -157,6 +159,38 @@ export function PlaylistModal({
   const editingPlaylist = editingPlaylistId
     ? playlists.find((p) => p.id === editingPlaylistId) || null
     : null;
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      if (subscriptionModalPlaylist) {
+        setSubscriptionModalPlaylist(null);
+        return true;
+      }
+      if (confirmDeleteId) {
+        setConfirmDeleteId(null);
+        return true;
+      }
+      if (actionSheetPlaylistId) {
+        setActionSheetPlaylistId(null);
+        return true;
+      }
+      if (editingPlaylistId) {
+        setEditingPlaylistId(null);
+        setError(null);
+        setStatusMessage(null);
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackHandler(null);
+  }, [
+    actionSheetPlaylistId,
+    confirmDeleteId,
+    editingPlaylistId,
+    onRegisterBackHandler,
+    subscriptionModalPlaylist,
+  ]);
 
   const startEditingPlaylist = (pl: PlaylistProfile) => {
     setError(null);
@@ -460,7 +494,9 @@ export function PlaylistModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm ${
+        isNative ? 'pt-8 p-0 sm:p-4' : 'p-0 sm:p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="NexaPlay — Connect Streaming Source"
@@ -1086,7 +1122,11 @@ export function PlaylistModal({
             }}
             className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm sm:p-4"
           >
-            <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-white/12 bg-[#131722] px-5 pt-4 pb-8 shadow-2xl">
+            <div
+              className={`w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-white/12 bg-[#131722] px-5 pt-4 shadow-2xl ${
+                isNative ? 'pb-14' : 'pb-8'
+              }`}
+            >
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/15 sm:hidden" />
               <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
                 <div className="min-w-0">

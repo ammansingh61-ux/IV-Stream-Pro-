@@ -1,9 +1,13 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
+  Activity,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Check,
   ChevronRight,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -13,6 +17,7 @@ import {
   Pin,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sliders,
@@ -21,6 +26,15 @@ import {
   Tv,
   Upload,
 } from 'lucide-react';
+import {
+  buildDiagnosticReport,
+  clearDiagnosticLogs,
+  getDiagnosticLogs,
+  getLastActiveEngineLabel,
+  subscribeDiagnosticLogs,
+  type DiagnosticLogEntry,
+} from '../services/diagnosticService';
+import { getMediaCacheStats } from '../services/iptvService';
 import type {
   AppSettings,
   CustomGroup,
@@ -36,6 +50,7 @@ type SettingsSection =
   | 'playback'
   | 'vod'
   | 'behavior'
+  | 'diagnostics'
   | 'custom_groups'
   | 'groups_custom'
   | 'unhide_channels'
@@ -54,6 +69,7 @@ interface SettingsViewProps {
   onImportBackup: (jsonText: string) => void;
   onOpenSourcesModal: () => void;
   onClose: () => void;
+  onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 function ToggleRow({
@@ -105,13 +121,100 @@ export function SettingsView({
   onImportBackup,
   onOpenSourcesModal,
   onClose,
+  onRegisterBackHandler,
 }: SettingsViewProps) {
+  const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>('overview');
   const [groupFilterQuery, setGroupFilterQuery] = useState('');
   const [channelPickerQuery, setChannelPickerQuery] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  // Diagnostics viewer state
+  const [diagnosticLogs, setDiagnosticLogs] = useState<DiagnosticLogEntry[]>(() =>
+    getDiagnosticLogs()
+  );
+  const [diagActiveEngine, setDiagActiveEngine] = useState<string>(() =>
+    getLastActiveEngineLabel()
+  );
+  const [diagStats, setDiagStats] = useState({
+    live: 0,
+    movieCategories: 0,
+    movies: 0,
+    series: 0,
+    epgCached: 0,
+  });
+  const [diagStatsLoading, setDiagStatsLoading] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
+
+  const refreshDiagnosticStats = useCallback(async () => {
+    setDiagStatsLoading(true);
+    try {
+      const stats = await getMediaCacheStats(
+        activePlaylist.id,
+        items,
+        activePlaylist.categories
+      );
+      setDiagStats(stats);
+    } finally {
+      setDiagStatsLoading(false);
+    }
+  }, [activePlaylist.categories, activePlaylist.id, items]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeDiagnosticLogs(() => {
+      setDiagnosticLogs(getDiagnosticLogs());
+      setDiagActiveEngine(getLastActiveEngineLabel());
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (section === 'diagnostics') {
+      void refreshDiagnosticStats();
+    }
+  }, [section, refreshDiagnosticStats]);
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    onRegisterBackHandler(() => {
+      if (section !== 'overview') {
+        setSection('overview');
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler, section]);
+
+  const handleCopyDiagnosticReport = async () => {
+    const report = buildDiagnosticReport({
+      platformLabel: isNative ? 'Native Android / Capacitor' : 'Web Browser',
+      capacitorHttpLabel: isNative ? 'CapacitorHttp Direct' : 'Browser Fetch / Proxy',
+      activeEngine: diagActiveEngine,
+      playlistName: activePlaylist.name,
+      playlistType: activePlaylist.sourceType,
+      counts: diagStats,
+    });
+    try {
+      await navigator.clipboard.writeText(report);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = report;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+    setDiagCopied(true);
+    window.setTimeout(() => setDiagCopied(false), 2200);
+  };
 
   const orderedCategories = useMemo(() => {
     const orderIdx = new Map<string, number>();
@@ -277,6 +380,7 @@ export function SettingsView({
     playback: 'Playback',
     vod: 'V.O.D Preferences',
     behavior: 'App Behavior',
+    diagnostics: 'Diagnostics & Error Logs',
     custom_groups: 'Custom Live TV Groups',
     groups_custom: 'Groups Customizations',
     unhide_channels: 'Un-Hide Channels',
@@ -284,7 +388,11 @@ export function SettingsView({
   };
 
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-5 pb-28 sm:px-6 md:pb-14 space-y-6">
+    <div
+      className={`mx-auto max-w-4xl px-4 pt-5 sm:px-6 space-y-6 ${
+        isNative ? 'pb-36' : 'pb-28 md:pb-14'
+      }`}
+    >
       {/* Top Back Header */}
       <div className="flex items-center justify-between gap-4 border-b border-white/8 pb-4">
         <div className="flex items-center gap-3">
@@ -347,6 +455,12 @@ export function SettingsView({
                   title: 'App Behavior',
                   subtitle: 'Startup section & navigation preferences',
                   icon: Sliders,
+                },
+                {
+                  id: 'diagnostics' as SettingsSection,
+                  title: 'Diagnostics & Logs',
+                  subtitle: `System status, cache stats & error logs (${diagnosticLogs.length})`,
+                  icon: Activity,
                 },
               ].map((row) => {
                 const Icon = row.icon;
@@ -764,6 +878,161 @@ export function SettingsView({
                 </button>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {section === 'diagnostics' && (
+        <div className="space-y-5">
+          {/* System Status Card */}
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-white">
+                  System Status &amp; IndexedDB Cache
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Live diagnostics for network requests, active engine, and local offline cache.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void refreshDiagnosticStats()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-[#171B26] px-3 text-xs font-semibold text-slate-200 hover:bg-[#1E2433]"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${diagStatsLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyDiagnosticReport()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  {diagCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Copied Report</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy Diagnostic Report</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-2xl border border-white/8 bg-[#0D1017] p-3.5">
+                <p className="text-[11px] font-medium text-slate-400">Platform</p>
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {isNative ? 'Native Android / Capacitor' : 'Web Browser'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/8 bg-[#0D1017] p-3.5">
+                <p className="text-[11px] font-medium text-slate-400">HTTP Transport</p>
+                <p className="mt-1 text-sm font-semibold text-emerald-400">
+                  {isNative ? 'CapacitorHttp Direct' : 'Browser Fetch / Proxy'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/8 bg-[#0D1017] p-3.5">
+                <p className="text-[11px] font-medium text-slate-400">Active Player Engine</p>
+                <p className="mt-1 truncate text-sm font-semibold text-blue-400">
+                  {diagActiveEngine}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              {[
+                { label: 'Live Channels', value: diagStats.live },
+                { label: 'Movie Cats', value: diagStats.movieCategories },
+                { label: 'Movies Cached', value: diagStats.movies },
+                { label: 'TV Series', value: diagStats.series },
+                { label: 'EPG Channels', value: diagStats.epgCached },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="rounded-2xl border border-white/8 bg-[#0D1017] px-3.5 py-2.5"
+                >
+                  <p className="text-[11px] text-slate-400">{stat.label}</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-white tabular-nums">
+                    {stat.value.toLocaleString()}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Captured Error & Event Log Ring Buffer */}
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-white">
+                  Error &amp; Event Log ({diagnosticLogs.length} / 50)
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Captures Xtream API, Subtitle HTTP, Video Engine, and uncaught runtime errors.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={clearDiagnosticLogs}
+                disabled={diagnosticLogs.length === 0}
+                className="min-h-[36px] rounded-xl border border-white/10 bg-[#171B26] px-3 text-xs font-semibold text-slate-300 hover:bg-[#1E2433] disabled:opacity-40"
+              >
+                Clear Logs
+              </button>
+            </div>
+
+            {diagnosticLogs.length === 0 ? (
+              <div className="rounded-2xl border border-white/8 bg-[#0D1017] p-6 text-center text-xs text-slate-400">
+                No errors or warnings recorded in this session.
+              </div>
+            ) : (
+              <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
+                {diagnosticLogs.map((entry) => {
+                  const badgeClass =
+                    entry.level === 'error'
+                      ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
+                      : entry.level === 'warn'
+                        ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                        : 'border-blue-500/35 bg-blue-500/15 text-blue-300';
+                  return (
+                    <div
+                      key={entry.id}
+                      className="rounded-2xl border border-white/8 bg-[#0D1017] p-3 text-xs space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${badgeClass}`}
+                          >
+                            {entry.level}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-slate-300 truncate">
+                            {entry.source}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
+                          {new Date(entry.timestamp).toLocaleTimeString()}
+                        </span>
+                      </div>
+                      <p className="text-slate-100 break-words leading-relaxed">
+                        {entry.message}
+                      </p>
+                      {entry.details && (
+                        <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/40 p-2 font-mono text-[10px] text-slate-400">
+                          {entry.details}
+                        </pre>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

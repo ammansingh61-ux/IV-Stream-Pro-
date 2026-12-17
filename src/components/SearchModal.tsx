@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { FolderOpen, Play, Search, X } from 'lucide-react';
 import type { CategoryItem, MediaItem, NavTab } from '../types/iptv';
 import { MediaArtwork } from './MediaArtwork';
@@ -83,7 +84,11 @@ export function SearchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 sm:pt-14"
+      className={`fixed inset-0 z-50 flex items-start justify-center bg-black/80 backdrop-blur-sm ${
+        Capacitor.isNativePlatform()
+          ? 'pt-12 pb-20 px-3'
+          : 'p-3 sm:p-4 sm:pt-14'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="Master Search"

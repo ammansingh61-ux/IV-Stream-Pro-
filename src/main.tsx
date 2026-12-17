@@ -1,8 +1,11 @@
 import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { initDiagnostics } from './services/diagnosticService';
 import App from './App.tsx';
 import './index.css';
+
+initDiagnostics();
 
 if (Capacitor.isNativePlatform()) {
   StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});

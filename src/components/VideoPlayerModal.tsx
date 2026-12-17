@@ -40,7 +40,8 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { buildPlayableUrl, fetchXtreamShortEpg } from '../services/iptvService';
+import { buildPlayableUrl, fetchDualModeChannelEpg } from '../services/iptvService';
+import { logDiagnostic, setLastActiveEngineLabel } from '../services/diagnosticService';
 import {
   enterNativeOrWebPip,
   getNativeMediaVolume,
@@ -56,6 +57,9 @@ import {
 import { launchExternalVlc } from '../utils/m3uParser';
 import type { AppSettings, EpgListing, MediaItem, PlaylistProfile } from '../types/iptv';
 import { MediaArtwork } from './MediaArtwork';
+
+const TRANSPARENT_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 interface VideoPlayerModalProps {
   item: MediaItem;
@@ -415,12 +419,19 @@ function resolveStreamConfig(
     return { effectiveRawUrl: rawUrl, engine: 'native' };
   }
 
-  // Primary Engine (Fast Low-Latency hls.js + mpegts.js + Hardware <video>)
+  // Primary Engine (Fast Low-Latency hls.js -> 2s .ts fallback + mpegts.js + Hardware <video>)
   if (hasMpdExt) {
     ensureShakaSetup();
     if (shaka.Player.isBrowserSupported()) {
       return { effectiveRawUrl: rawUrl, engine: 'shaka' };
     }
+  }
+  if (itemType === 'live' && Hls.isSupported() && !hasTsExt) {
+    return { effectiveRawUrl: rawUrl, engine: 'hls' };
+  }
+  if (itemType === 'live' && hasTsExt && Hls.isSupported()) {
+    // Sub-second startup: try .m3u8 first on Xtream Live TV; initPlayer auto-falls back to .ts within 2s
+    return { effectiveRawUrl: rewriteStreamExtension(rawUrl, 'm3u8'), engine: 'hls' };
   }
   if ((hasTsExt || isExtensionlessLive) && mpegts.getFeatureList().mseLivePlayback) {
     return { effectiveRawUrl: rawUrl, engine: 'mpegts' };
@@ -570,6 +581,9 @@ export function VideoPlayerModal({
   const [multiViewPickerSlot, setMultiViewPickerSlot] = useState<number | null>(null);
   const [multiViewSearch, setMultiViewSearch] = useState('');
   const [epgListings, setEpgListings] = useState<EpgListing[]>([]);
+  const [epgLoading, setEpgLoading] = useState(false);
+  const [epgStatus, setEpgStatus] = useState<string | null>(null);
+  const [epgNowTick, setEpgNowTick] = useState(() => Math.floor(Date.now() / 1000));
   const [seekFlash, setSeekFlash] = useState<{ label: string; side: 'left' | 'right' } | null>(null);
   const [playerToast, setPlayerToast] = useState<string | null>(null);
 
@@ -719,20 +733,82 @@ export function VideoPlayerModal({
     }, 3500);
   }, []);
 
-  // Load short EPG for Xtream Live channels
+  // Live EPG clock ticker (updates program progress bar every 30s)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setEpgNowTick(Math.floor(Date.now() / 1000));
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const loadChannelEpg = useCallback(
+    async (forceRefresh = false) => {
+      if (item.type !== 'live') {
+        setEpgListings([]);
+        setEpgStatus(null);
+        setEpgLoading(false);
+        return;
+      }
+      setEpgLoading(true);
+      setEpgStatus(forceRefresh ? 'Refreshing live EPG...' : 'Loading EPG...');
+      try {
+        const res = await fetchDualModeChannelEpg(playlist, item, forceRefresh);
+        setEpgListings(res.listings);
+        if (res.listings.length > 0) {
+          setEpgStatus(
+            res.source === 'short_epg'
+              ? 'Live EPG'
+              : res.source === 'xmltv_cache'
+                ? 'Cached XMLTV Guide'
+                : 'EPG Table'
+          );
+        } else if (res.error) {
+          setEpgStatus(`EPG unavailable: ${res.error}`);
+        } else {
+          setEpgStatus('No EPG reported for this channel');
+        }
+      } catch (err) {
+        setEpgStatus(err instanceof Error ? err.message : 'Failed to load EPG');
+      } finally {
+        setEpgLoading(false);
+      }
+    },
+    [item, playlist]
+  );
+
+  // Load Dual-Mode EPG automatically when switching live channels
   useEffect(() => {
     let cancelled = false;
-    if (playlist.sourceType === 'xtream' && item.type === 'live' && item.streamId) {
-      fetchXtreamShortEpg(playlist, item.streamId).then((res) => {
-        if (!cancelled) setEpgListings(res);
-      });
-    } else {
+    if (item.type !== 'live') {
       setEpgListings([]);
+      setEpgStatus(null);
+      setEpgLoading(false);
+      return;
     }
+    setEpgLoading(true);
+    setEpgStatus('Loading EPG...');
+    fetchDualModeChannelEpg(playlist, item, false).then((res) => {
+      if (cancelled) return;
+      setEpgListings(res.listings);
+      if (res.listings.length > 0) {
+        setEpgStatus(
+          res.source === 'short_epg'
+            ? 'Live EPG'
+            : res.source === 'xmltv_cache'
+              ? 'Cached XMLTV Guide'
+              : 'EPG Table'
+        );
+      } else if (res.error) {
+        setEpgStatus(`EPG unavailable: ${res.error}`);
+      } else {
+        setEpgStatus('No EPG reported for this channel');
+      }
+      setEpgLoading(false);
+    });
     return () => {
       cancelled = true;
     };
-  }, [item.streamId, item.type, playlist]);
+  }, [item, playlist]);
 
   const syncNativeVideoElementTracks = useCallback(() => {
     const v = videoRef.current as
@@ -869,7 +945,7 @@ export function VideoPlayerModal({
 
       const extMatch = effectiveRawUrl.split('?')[0].match(/\.([a-z0-9]+)$/i);
       const extUpper = extMatch ? extMatch[1].toUpperCase() : '';
-      setActiveEngineLabel(
+      const nextEngineLabel: 'Shaka' | 'HLS' | 'TS' | 'MP4' | 'Remux' | 'Direct' =
         engine === 'transcode'
           ? 'Remux'
           : engine === 'shaka'
@@ -880,7 +956,10 @@ export function VideoPlayerModal({
                 ? 'HLS'
                 : extUpper === 'MP4'
                   ? 'MP4'
-                  : 'Direct'
+                  : 'Direct';
+      setActiveEngineLabel(nextEngineLabel);
+      setLastActiveEngineLabel(
+        `${nextEngineLabel} (${Capacitor.isNativePlatform() ? 'Direct Native' : useProxy ? 'Proxy' : 'Direct'})`
       );
 
       didInitialSeekRef.current = false;
@@ -1121,6 +1200,7 @@ export function VideoPlayerModal({
         player.addEventListener('error', (evt) => {
           if (cancelled || shakaRef.current !== player) return;
           const detail = (evt as CustomEvent<{ code?: number; category?: number }>).detail;
+          logDiagnostic('error', 'player:shaka', `Shaka error code ${String(detail?.code || 'unknown')} on ${item.name}`);
           if (!useProxy && !triedProxyRef.current) {
             triedProxyRef.current = true;
             setUseProxy(true);
@@ -1144,8 +1224,14 @@ export function VideoPlayerModal({
           syncShakaTracks();
           applyResumeIfNeeded();
           video.play().catch(() => {});
-        } catch {
+        } catch (shakaErr) {
           if (cancelled) return;
+          logDiagnostic(
+            'warn',
+            'player:shaka',
+            `Shaka load failed for ${item.name}`,
+            shakaErr instanceof Error ? shakaErr.message : String(shakaErr)
+          );
           if (!useProxy && !triedProxyRef.current) {
             triedProxyRef.current = true;
             setUseProxy(true);
@@ -1176,13 +1262,13 @@ export function VideoPlayerModal({
             url: playableUrl,
           },
           {
-            enableWorker: false,
-            enableStashBuffer: true,
-            stashInitialSize: item.type === 'live' ? 128 : 384,
-            liveBufferLatencyChasing: false,
-            liveSync: item.type === 'live' && settings.bufferMode === 'fast',
+            enableWorker: true,
+            enableStashBuffer: false,
+            stashInitialSize: 128,
+            liveBufferLatencyChasing: true,
+            liveSync: item.type === 'live' && settings.bufferMode !== 'stable',
             liveSyncMaxLatency: 3.5,
-            liveSyncTargetLatency: 1.8,
+            liveSyncTargetLatency: 1.5,
             liveSyncPlaybackRate: 1.08,
             autoCleanupSourceBuffer: true,
             autoCleanupMaxBackwardDuration: 20,
@@ -1204,11 +1290,12 @@ export function VideoPlayerModal({
             msg.includes('MediaMSEError') ||
             msg.includes('MSEController')
           ) {
+            logDiagnostic('warn', 'player:mpegts', `MSE error on ${item.name}: ${msg}`);
             if (!triedHlsRef.current && Hls.isSupported()) {
               triedHlsRef.current = true;
               setStreamMode('hls');
               showToast('Auto-switching to HLS...');
-            } else if (streamMode !== 'transcode') {
+            } else if (!Capacitor.isNativePlatform() && streamMode !== 'transcode') {
               setStreamMode('transcode');
               showToast('Switched to Built-in VLC Engine');
             }
@@ -1221,12 +1308,13 @@ export function VideoPlayerModal({
 
         player.on(mpegts.Events.ERROR, (_type, detail) => {
           if (cancelled) return;
+          logDiagnostic('error', 'player:mpegts', `MPEG-TS error on ${item.name}: ${String(detail)}`);
           if (!triedHlsRef.current && Hls.isSupported()) {
             triedHlsRef.current = true;
             setStreamMode('hls');
             return;
           }
-          if (streamMode !== 'transcode') {
+          if (!Capacitor.isNativePlatform() && streamMode !== 'transcode') {
             setStreamMode('transcode');
             showToast('Switched to Built-in VLC Engine');
             return;
@@ -1252,7 +1340,7 @@ export function VideoPlayerModal({
         });
         player.on(mpegts.Events.MEDIA_INFO, () => {
           if (cancelled) return;
-          if (video.paused) {
+          if (video.paused && !userPausedRef.current) {
             video.play().catch(() => {});
           }
           if (video.readyState >= 2 || video.currentTime > 0) {
@@ -1262,25 +1350,18 @@ export function VideoPlayerModal({
         video.play().catch(() => {});
       } else if (engine === 'hls' && Hls.isSupported()) {
         triedHlsRef.current = true;
-        const maxBufferLength =
-          settings.bufferMode === 'fast'
-            ? 10
-            : settings.bufferMode === 'stable'
-              ? 45
-              : 18;
-        const maxMaxBufferLength =
-          settings.bufferMode === 'fast'
-            ? 20
-            : settings.bufferMode === 'stable'
-              ? 90
-              : 35;
+        const fastStartup = settings.bufferMode !== 'stable';
+        const maxBufferLength = fastStartup ? 6 : 30;
+        const maxMaxBufferLength = fastStartup ? 15 : 60;
 
         const hls = new Hls({
           enableWorker: true,
-          lowLatencyMode: settings.bufferMode !== 'stable',
+          lowLatencyMode: fastStartup,
           maxBufferLength,
           maxMaxBufferLength,
-          backBufferLength: 15,
+          backBufferLength: 12,
+          startLevel: -1,
+          fragLoadingTimeOut: 8000,
           liveSyncDurationCount: settings.bufferMode === 'fast' ? 2 : 3,
           startFragPrefetch: true,
           progressive: true,
@@ -1292,10 +1373,43 @@ export function VideoPlayerModal({
           levelLoadingMaxRetry: 4,
         });
         hlsRef.current = hls;
+
+        // 2-second watchdog for Live TV: auto-fallback to .ts (mpegts) if .m3u8 stalls on initial load
+        let liveHlsFallbackTimer: number | null = null;
+        if (
+          item.type === 'live' &&
+          effectiveMode === 'auto' &&
+          !triedMpegtsRef.current &&
+          mpegts.getFeatureList().mseLivePlayback
+        ) {
+          liveHlsFallbackTimer = window.setTimeout(() => {
+            liveHlsFallbackTimer = null;
+            if (!cancelled && !hasPlaybackStartedRef.current && hlsRef.current === hls) {
+              triedMpegtsRef.current = true;
+              logDiagnostic('warn', 'player:hls', `Live HLS stalled >2s for ${item.name}; auto-falling back to MPEG-TS (.ts)`);
+              setStreamMode('mpegts');
+            }
+          }, 2000);
+        }
+
+        const clearLiveFallbackTimer = () => {
+          if (liveHlsFallbackTimer !== null) {
+            window.clearTimeout(liveHlsFallbackTimer);
+            liveHlsFallbackTimer = null;
+          }
+        };
+
+        const prevCleanup = mseErrorCleanupRef.current;
+        mseErrorCleanupRef.current = () => {
+          clearLiveFallbackTimer();
+          prevCleanup?.();
+        };
+
         hls.loadSource(playableUrl);
         hls.attachMedia(video);
 
         hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+          clearLiveFallbackTimer();
           const parsedLevels: VideoLevelInfo[] = data.levels.map((lvl, idx) => {
             const resPart =
               lvl.width && lvl.height
@@ -1315,7 +1429,9 @@ export function VideoPlayerModal({
           });
           setLevels(parsedLevels);
           applyResumeIfNeeded();
-          video.play().catch(() => {});
+          if (!userPausedRef.current) {
+            video.play().catch(() => {});
+          }
         });
 
         hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_evt, data) => {
@@ -1348,8 +1464,10 @@ export function VideoPlayerModal({
 
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (cancelled || !data.fatal) return;
+          clearLiveFallbackTimer();
+          logDiagnostic('error', 'player:hls', `HLS fatal error (${data.details}) on ${item.name}`);
 
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !useProxy && !triedProxyRef.current) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !useProxy && !triedProxyRef.current && !Capacitor.isNativePlatform()) {
             triedProxyRef.current = true;
             setUseProxy(true);
             return;
@@ -1365,7 +1483,7 @@ export function VideoPlayerModal({
             return;
           }
 
-          if (streamMode !== 'transcode') {
+          if (!Capacitor.isNativePlatform() && streamMode !== 'transcode') {
             setStreamMode('transcode');
             showToast('Switched to Built-in VLC Engine for compatibility');
             return;
@@ -1373,16 +1491,23 @@ export function VideoPlayerModal({
 
           void diagnoseFailure(
             `Playback failed (${data.details}). ${
-              useProxy ? 'Check stream availability or try Direct mode.' : 'Try enabling Proxy mode.'
+              useProxy ? 'Check stream availability or try Direct mode.' : 'Try enabling Proxy mode or switching to TS.'
             }`
           );
         });
       } else {
         video.src = playableUrl;
-        video.onloadedmetadata = () => applyResumeIfNeeded();
-        video.play().catch(() => {
-          setIsPlaying(false);
-        });
+        video.onloadedmetadata = () => {
+          applyResumeIfNeeded();
+          if (!userPausedRef.current) {
+            video.play().catch(() => {});
+          }
+        };
+        if (!userPausedRef.current) {
+          video.play().catch(() => {
+            setIsPlaying(false);
+          });
+        }
       }
     };
 
@@ -1514,11 +1639,11 @@ export function VideoPlayerModal({
     if (!el) return;
     if (!document.fullscreenElement && !landscapeForced) {
       setLandscapeForced(true);
-      void lockNativeOrientation('landscape');
+      await lockNativeOrientation('landscape');
       await el.requestFullscreen().catch(() => {});
     } else {
       setLandscapeForced(false);
-      void lockNativeOrientation('unlock');
+      await lockNativeOrientation('portrait');
       if (document.fullscreenElement) {
         await document.exitFullscreen().catch(() => {});
       }
@@ -2314,8 +2439,15 @@ export function VideoPlayerModal({
     showToast(`Loading Catch-Up: ${epg.title}`);
   };
 
+  const anyModalOpen =
+    tracksDialogOpen ||
+    subSearchOpen ||
+    showChannelsDrawer ||
+    showInfoOverlay ||
+    multiViewPickerSlot !== null;
+
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isLocked || errorMsg || tracksDialogOpen || subSearchOpen || showChannelsDrawer || multiViewOpen) {
+    if (isLocked || errorMsg || multiViewOpen || anyModalOpen) {
       return;
     }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -2347,6 +2479,10 @@ export function VideoPlayerModal({
   };
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (anyModalOpen) {
+      gestureStateRef.current = null;
+      return;
+    }
     const g = gestureStateRef.current;
     if (!g || g.pointerId !== e.pointerId) return;
 
@@ -2418,6 +2554,7 @@ export function VideoPlayerModal({
   };
 
   const handleVideoStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (anyModalOpen) return;
     if (suppressNextStageClickRef.current) {
       suppressNextStageClickRef.current = false;
       return;
@@ -2469,11 +2606,10 @@ export function VideoPlayerModal({
   const currentEpg = epgListings[0] || null;
   const currentEpgProgress = useMemo(() => {
     if (!currentEpg?.startTimestamp || !currentEpg?.stopTimestamp) return 0;
-    const nowSec = Math.floor(Date.now() / 1000);
     const total = currentEpg.stopTimestamp - currentEpg.startTimestamp;
     if (total <= 0) return 0;
-    return Math.max(0, Math.min(100, Math.round(((nowSec - currentEpg.startTimestamp) / total) * 100)));
-  }, [currentEpg]);
+    return Math.max(0, Math.min(100, Math.round(((epgNowTick - currentEpg.startTimestamp) / total) * 100)));
+  }, [currentEpg, epgNowTick]);
 
   const epgTimeFormat = (ts?: number, fallbackStr?: string): string => {
     if (ts && Number.isFinite(ts) && ts > 0) {
@@ -2588,9 +2724,13 @@ export function VideoPlayerModal({
         </div>
       )}
 
-      {/* Loading Spinner */}
+      {/* Loading Spinner (Opaque dark backdrop before first frame to hide Android default grey play poster) */}
       {loading && !errorMsg && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/35">
+        <div
+          className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center ${
+            hasPlaybackStartedRef.current ? 'bg-[#09090b]/70 backdrop-blur-[2px]' : 'bg-[#09090b]'
+          }`}
+        >
           <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/20 border-t-blue-500" />
           <span className="mt-2.5 text-xs font-medium text-slate-300">
             {streamMode === 'transcode'
@@ -2606,7 +2746,7 @@ export function VideoPlayerModal({
     <div
       ref={containerRef}
       className={`fixed inset-0 z-50 flex flex-col text-white select-none ${
-        isPortraitLayout ? 'bg-[#090B10]' : 'bg-black'
+        isPortraitLayout ? 'bg-[#090B10]' : 'bg-[#09090b]'
       }`}
       role="dialog"
       aria-modal="true"
@@ -2622,22 +2762,22 @@ export function VideoPlayerModal({
 
       {/* Native top status-bar safe area spacer in Portrait mode */}
       {isPortraitLayout && Capacitor.isNativePlatform() && (
-        <div className="h-10 shrink-0 bg-black" />
+        <div className="h-10 shrink-0 bg-[#09090b]" />
       )}
 
       {/* Video Stage (16:9 top box in Portrait, Fullscreen in Landscape, 2x2 Grid in MultiView) */}
       <div
         className={
           multiViewOpen
-            ? `relative flex-1 bg-black overflow-hidden grid grid-cols-2 grid-rows-2 gap-1 px-1 pb-1 ${
+            ? `relative flex-1 bg-[#09090b] overflow-hidden grid grid-cols-2 grid-rows-2 gap-1 px-1 pb-1 ${
                 Capacitor.isNativePlatform() ? 'pt-10' : 'pt-1'
               }`
             : isPortraitLayout
-              ? 'relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden bg-black touch-none'
-              : 'relative flex-1 flex items-center justify-center overflow-hidden bg-black touch-none'
+              ? 'relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden bg-[#09090b] touch-none'
+              : 'relative flex-1 flex items-center justify-center overflow-hidden bg-[#09090b] touch-none'
         }
         onMouseMove={() => {
-          if (!isLocked && isPlaying) revealHud();
+          if (!isLocked && isPlaying && !anyModalOpen) revealHud();
         }}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
@@ -2648,13 +2788,14 @@ export function VideoPlayerModal({
         <div
           className={
             multiViewOpen
-              ? 'relative h-full w-full flex items-center justify-center overflow-hidden rounded-lg border border-blue-500/60 bg-black'
-              : 'relative h-full w-full flex items-center justify-center overflow-hidden'
+              ? 'relative h-full w-full flex items-center justify-center overflow-hidden rounded-lg border border-blue-500/60 bg-[#09090b]'
+              : 'relative h-full w-full flex items-center justify-center overflow-hidden bg-[#09090b]'
           }
         >
           <video
             ref={videoRef}
             preload="auto"
+            poster={TRANSPARENT_POSTER}
             playsInline
             onPlay={(e) => {
               userPausedRef.current = false;
@@ -2670,6 +2811,11 @@ export function VideoPlayerModal({
               setIsPlaying(true);
               clearLoadingState();
             }}
+            onLoadedMetadata={() => {
+              if (item.type !== 'live' && !userPausedRef.current && videoRef.current?.paused) {
+                videoRef.current.play().catch(() => {});
+              }
+            }}
             onLoadedData={() => {
               syncNativeVideoElementTracks();
               if (videoRef.current && videoRef.current.readyState >= 2) {
@@ -2679,6 +2825,9 @@ export function VideoPlayerModal({
             onCanPlay={() => {
               clearLoadingState();
               syncNativeVideoElementTracks();
+              if (item.type !== 'live' && !userPausedRef.current && videoRef.current?.paused) {
+                videoRef.current.play().catch(() => {});
+              }
               if (
                 item.type !== 'live' &&
                 !probedBackgroundRef.current &&
@@ -2780,14 +2929,19 @@ export function VideoPlayerModal({
             onError={(e) => {
               if (shakaRef.current || hlsRef.current || mpegtsRef.current) return;
               const mediaCode = e.currentTarget.error?.code;
+              logDiagnostic(
+                'error',
+                'player:video',
+                `Native HTMLVideoElement error (code ${String(mediaCode || 'unknown')}) on ${item.name}`
+              );
               setLoading(false);
-              if (!useProxy && !triedProxyRef.current) {
+              if (!useProxy && !triedProxyRef.current && !Capacitor.isNativePlatform()) {
                 triedProxyRef.current = true;
                 setUseProxy(true);
                 return;
               }
               const reason =
-                'Unable to decode or reach this stream URL. Try switching Engine, Proxy mode, or copying the stream URL.';
+                'Unable to decode or reach this stream URL. Try switching Engine, format mode, or opening in VLC.';
               if (diagnoseRef.current) {
                 void diagnoseRef.current(reason, mediaCode);
               } else {
@@ -2801,7 +2955,7 @@ export function VideoPlayerModal({
             style={{
               filter: brightness < 0.99 ? `brightness(${brightness})` : undefined,
             }}
-            className={`pointer-events-none z-0 transition-opacity duration-200 ${
+            className={`pointer-events-none z-0 bg-[#09090b] transition-opacity duration-200 ${
               videoDisabled ? 'opacity-0' : 'opacity-100'
             } ${
               aspectMode === 'fit'
@@ -3669,112 +3823,109 @@ export function VideoPlayerModal({
             </div>
           )}
 
-          {/* Sleek Control Toolbar */}
-          <div className="flex items-center justify-between gap-1 border-b border-white/10 bg-[#0F131C] px-3 py-2">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={togglePlay}
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 active:scale-95"
-              >
-                {isPlaying ? (
-                  <Pause className="h-4 w-4 fill-current" />
-                ) : (
-                  <Play className="h-4 w-4 fill-current ml-0.5" />
-                )}
-              </button>
-
-              {canSeekVod && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => seekBy(-10)}
-                    aria-label="Rewind 10s"
-                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => seekBy(10)}
-                    aria-label="Forward 10s"
-                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
-                  >
-                    <RotateCw className="h-4 w-4" />
-                  </button>
-                </>
+          {/* Sleek Horizontally Scrollable Control Toolbar (never clips icons on narrow screens) */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap border-b border-white/10 bg-[#0F131C] px-3 py-2">
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 active:scale-95"
+            >
+              {isPlaying ? (
+                <Pause className="h-4 w-4 fill-current" />
+              ) : (
+                <Play className="h-4 w-4 fill-current ml-0.5" />
               )}
+            </button>
 
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={isMuted ? 'Unmute' : 'Mute'}
-                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
-              >
-                {isMuted ? (
-                  <VolumeX className="h-4 w-4 text-rose-400" />
-                ) : (
-                  <Volume2 className="h-4 w-4 text-blue-400" />
-                )}
-              </button>
+            {canSeekVod && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => seekBy(-10)}
+                  aria-label="Rewind 10s"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => seekBy(10)}
+                  aria-label="Forward 10s"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+                >
+                  <RotateCw className="h-4 w-4" />
+                </button>
+              </>
+            )}
 
-              <button
-                type="button"
-                onClick={cycleAspectMode}
-                aria-label="Aspect Ratio"
-                className="flex h-11 px-2.5 items-center justify-center gap-1 rounded-xl bg-white/8 text-xs font-semibold text-slate-200 hover:bg-white/15"
-              >
-                <Scaling className="h-4 w-4 text-blue-400" />
-                <span>{ASPECT_MODES.find((m) => m.id === aspectMode)?.shortLabel ?? 'Fit'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={isMuted ? 'Unmute' : 'Mute'}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+            >
+              {isMuted ? (
+                <VolumeX className="h-4 w-4 text-rose-400" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-blue-400" />
+              )}
+            </button>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={togglePiP}
-                aria-label="Picture in Picture"
-                title="Picture-in-Picture"
-                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
-              >
-                <PictureInPicture2 className="h-4 w-4" />
-              </button>
+            <button
+              type="button"
+              onClick={cycleAspectMode}
+              aria-label="Aspect Ratio"
+              className="flex h-11 shrink-0 px-3 items-center justify-center gap-1.5 rounded-xl bg-white/8 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
+            >
+              <Scaling className="h-4 w-4 text-blue-400" />
+              <span>{ASPECT_MODES.find((m) => m.id === aspectMode)?.shortLabel ?? 'Fit'}</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={handleOpenMultiView}
-                aria-label="MultiView"
-                title="Open MultiView"
-                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
-              >
-                <LayoutGrid className="h-4 w-4 text-blue-400" />
-              </button>
+            <button
+              type="button"
+              onClick={togglePiP}
+              aria-label="Picture in Picture"
+              title="Picture-in-Picture"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+            >
+              <PictureInPicture2 className="h-4 w-4" />
+            </button>
 
-              <button
-                type="button"
-                onClick={() => openTracksDialog('text')}
-                aria-label="Subtitles and Tracks"
-                title="Audio & Subtitles"
-                className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
-              >
-                <Captions className="h-4 w-4" />
-              </button>
+            <button
+              type="button"
+              onClick={handleOpenMultiView}
+              aria-label="MultiView"
+              title="Open MultiView"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+            >
+              <LayoutGrid className="h-4 w-4 text-blue-400" />
+            </button>
 
-              <button
-                type="button"
-                onClick={() => void toggleFullscreen()}
-                aria-label="Rotate to Landscape Fullscreen"
-                title="Landscape Fullscreen"
-                className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-300 hover:bg-blue-600/35"
-              >
-                <Maximize className="h-4 w-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => openTracksDialog('text')}
+              aria-label="Subtitles and Tracks"
+              title="Audio & Subtitles"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+            >
+              <Captions className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              aria-label="Rotate to Landscape Fullscreen"
+              title="Landscape Fullscreen"
+              className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600/20 border border-blue-500/40 px-3 text-xs font-semibold text-blue-300 hover:bg-blue-600/35 whitespace-nowrap ml-auto"
+            >
+              <Maximize className="h-4 w-4" />
+              <span>Full</span>
+            </button>
           </div>
 
           {/* Scrollable Channel / Movie Identity + Current Program + Live EPG List */}
-          <div className="flex-1 overflow-y-auto px-4 py-4 pb-10 space-y-4">
+          <div className={`flex-1 overflow-y-auto px-4 py-4 space-y-4 ${Capacitor.isNativePlatform() ? 'pb-16' : 'pb-10'}`}>
             {/* Channel / Movie Header Card */}
             <div className="flex items-start gap-3.5 rounded-2xl border border-white/8 bg-[#11151F] p-3.5">
               <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#171C28]">
@@ -3797,11 +3948,13 @@ export function VideoPlayerModal({
                   {item.rating ? ` · ★ ${item.rating}` : ''}
                   {` · ${activeEngineLabel}`}
                 </p>
-                {currentEpg && (
+                {currentEpg ? (
                   <p className="mt-1.5 text-xs font-medium text-blue-300">
                     Now: {currentEpg.title}
                   </p>
-                )}
+                ) : item.type === 'live' && epgStatus ? (
+                  <p className="mt-1.5 text-[11px] text-slate-400">{epgStatus}</p>
+                ) : null}
               </div>
               {onToggleFavorite && (
                 <button
@@ -3877,15 +4030,31 @@ export function VideoPlayerModal({
             {/* Current Program Progress OR VOD Synopsis */}
             {item.type === 'live' ? (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-display text-sm font-bold text-white">
-                    Live EPG Schedule
-                  </h3>
-                  {item.tvArchive && (
-                    <span className="text-[11px] font-semibold text-amber-300">
-                      Catch-Up Available
-                    </span>
-                  )}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm font-bold text-white">
+                      Live EPG Schedule
+                    </h3>
+                    {epgStatus && (
+                      <p className="text-[11px] text-slate-400 truncate">{epgStatus}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.tvArchive && (
+                      <span className="text-[11px] font-semibold text-amber-300">
+                        Catch-Up
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={epgLoading}
+                      onClick={() => void loadChannelEpg(true)}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/12 bg-[#141925] px-3 text-xs font-semibold text-slate-200 hover:bg-[#1B2233] disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 text-blue-400 ${epgLoading ? 'animate-spin' : ''}`} />
+                      <span>{epgLoading ? 'Loading...' : 'Refresh EPG'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {epgListings.length > 0 ? (
@@ -3894,6 +4063,7 @@ export function VideoPlayerModal({
                       const startStr = epgTimeFormat(epg.startTimestamp, epg.start);
                       const endStr = epgTimeFormat(epg.stopTimestamp, epg.end);
                       const isCurrent = idx === 0;
+                      const isNext = idx === 1;
                       return (
                         <div
                           key={`${epg.id}-${idx}`}
@@ -3911,7 +4081,12 @@ export function VideoPlayerModal({
                                 </span>
                                 {isCurrent && (
                                   <span className="text-[10px] font-bold uppercase text-emerald-400">
-                                    On Air
+                                    Current Show
+                                  </span>
+                                )}
+                                {isNext && (
+                                  <span className="text-[10px] font-bold uppercase text-slate-400">
+                                    Next Up
                                   </span>
                                 )}
                               </div>
@@ -3939,7 +4114,7 @@ export function VideoPlayerModal({
                           {isCurrent && currentEpgProgress > 0 && (
                             <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                               <div
-                                className="h-full rounded-full bg-blue-500"
+                                className="h-full rounded-full bg-blue-500 transition-all duration-300"
                                 style={{ width: `${currentEpgProgress}%` }}
                               />
                             </div>
@@ -3949,8 +4124,22 @@ export function VideoPlayerModal({
                     })}
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-white/8 bg-[#11151F] px-4 py-6 text-center text-xs text-slate-400">
-                    No EPG program listings reported by this portal for {item.name}.
+                  <div className="rounded-2xl border border-white/8 bg-[#11151F] px-4 py-6 text-center space-y-2">
+                    <p className="text-xs text-slate-300">
+                      {epgLoading
+                        ? 'Fetching program schedule from server...'
+                        : epgStatus || `No EPG program listings reported by this portal for ${item.name}.`}
+                    </p>
+                    {!epgLoading && (
+                      <button
+                        type="button"
+                        onClick={() => void loadChannelEpg(true)}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-blue-500/35 bg-blue-600/20 px-3 text-xs font-semibold text-blue-200 hover:bg-blue-600/35"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Try Full EPG Sync</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -3970,11 +4159,12 @@ export function VideoPlayerModal({
       {multiViewPickerSlot !== null && (
         <div
           data-player-ui="true"
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             if (e.target === e.currentTarget) setMultiViewPickerSlot(null);
           }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="pointer-events-auto fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
           <div className="w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden rounded-3xl border border-white/12 bg-[#11151F] text-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
@@ -4023,14 +4213,15 @@ export function VideoPlayerModal({
       )}
 
       {/* Full-Stage Overlay Container for Error, Channels Drawer, Tracks & Subtitle Search */}
-      <div className="pointer-events-none fixed inset-0 z-50">
+      <div className="pointer-events-none fixed inset-0 z-[9999]">
 
         {/* Error Overlay */}
         {errorMsg && (
           <div
             data-player-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="absolute inset-0 z-50 flex items-center justify-center bg-black/85 p-6"
+            className="pointer-events-auto absolute inset-0 z-[9999] flex items-center justify-center bg-black/85 p-6"
           >
             <div className="max-w-md rounded-2xl border border-white/10 bg-[#11151F] p-6 text-center space-y-4">
               <AlertCircle className="mx-auto h-9 w-9 text-rose-400" />
@@ -4130,13 +4321,16 @@ export function VideoPlayerModal({
         {showChannelsDrawer && (
           <div
             data-player-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               if (e.target === e.currentTarget) setShowChannelsDrawer(false);
             }}
-            className="absolute inset-0 z-50 flex bg-black/35"
+            className={`pointer-events-auto absolute inset-0 z-[9999] flex bg-black/35 ${
+              Capacitor.isNativePlatform() ? 'pt-8 pb-10' : ''
+            }`}
           >
-            <div className="h-full w-80 max-w-[85vw] border-r border-white/15 bg-[#0B0E14]/80 backdrop-blur-xl flex flex-col shadow-2xl">
+            <div className="h-full w-80 max-w-[85vw] border-r border-white/15 bg-[#0B0E14]/90 backdrop-blur-xl flex flex-col shadow-2xl">
               <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
                 <span className="font-display text-sm font-bold text-white">
                   Channels ({channelQueue.length})
@@ -4164,37 +4358,55 @@ export function VideoPlayerModal({
                 </div>
               </div>
 
-              {epgListings.length > 0 && (
+              {item.type === 'live' && (
                 <div className="border-b border-white/10 bg-blue-950/35 px-4 py-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-400">
                       Live EPG Guide
                     </p>
-                    {item.tvArchive && (
-                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                        Catch-Up
-                      </span>
-                    )}
-                  </div>
-                  {epgListings.slice(0, 3).map((epg, idx) => (
-                    <div key={epg.id} className="flex items-center justify-between gap-2">
-                      <p className="truncate text-xs text-slate-200 flex-1">
-                        <span className="text-slate-400 mr-1.5">
-                          {idx === 0 ? 'Now:' : 'Next:'}
+                    <div className="flex items-center gap-1.5">
+                      {item.tvArchive && (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                          Catch-Up
                         </span>
-                        {epg.title}
-                      </p>
-                      {item.tvArchive && epg.startTimestamp && (
-                        <button
-                          type="button"
-                          onClick={() => handlePlayCatchupProgram(epg)}
-                          className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/35"
-                        >
-                          Replay
-                        </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={epgLoading}
+                        onClick={() => void loadChannelEpg(true)}
+                        aria-label="Refresh EPG"
+                        className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-white/20"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${epgLoading ? 'animate-spin' : ''}`} />
+                        <span>Refresh</span>
+                      </button>
                     </div>
-                  ))}
+                  </div>
+                  {epgListings.length > 0 ? (
+                    epgListings.slice(0, 3).map((epg, idx) => (
+                      <div key={epg.id} className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs text-slate-200 flex-1">
+                          <span className="text-slate-400 mr-1.5">
+                            {idx === 0 ? 'Now:' : 'Next:'}
+                          </span>
+                          {epg.title}
+                        </p>
+                        {item.tvArchive && epg.startTimestamp && (
+                          <button
+                            type="button"
+                            onClick={() => handlePlayCatchupProgram(epg)}
+                            className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/35"
+                          >
+                            Replay
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-[11px] text-slate-400">
+                      {epgLoading ? 'Loading EPG...' : epgStatus || 'No EPG reported'}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -4247,11 +4459,12 @@ export function VideoPlayerModal({
         {tracksDialogOpen && (
           <div
             data-player-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               if (e.target === e.currentTarget) setTracksDialogOpen(false);
             }}
-            className="absolute inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+            className="pointer-events-auto absolute inset-0 z-[9999] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
           >
             <div className="w-full max-w-md overflow-hidden rounded-3xl border border-white/12 bg-[#23262B]/95 text-white shadow-2xl">
               <div className="flex items-center justify-between px-6 pt-5 pb-3">
@@ -4544,11 +4757,12 @@ export function VideoPlayerModal({
         {subSearchOpen && (
           <div
             data-player-ui="true"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               if (e.target === e.currentTarget) setSubSearchOpen(false);
             }}
-            className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+            className="pointer-events-auto absolute inset-0 z-[9999] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           >
             <div className="w-full max-w-lg overflow-hidden rounded-3xl border border-white/12 bg-[#141720] text-white shadow-2xl flex flex-col max-h-[85vh]">
               <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">

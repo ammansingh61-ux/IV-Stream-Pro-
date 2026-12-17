@@ -11,6 +11,7 @@ import type {
   XtreamUserInfo,
 } from '../types/iptv';
 import { detectIsSports, parseM3UContentAsync } from '../utils/m3uParser';
+import { logDiagnostic } from './diagnosticService';
 
 export interface SyncProgressUpdate {
   percent: number;
@@ -18,10 +19,11 @@ export interface SyncProgressUpdate {
 }
 
 const DB_NAME = 'velastream_media_cache';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_NAME = 'playlist_items';
 const CHUNK_STORE_NAME = 'playlist_item_chunks';
 const CATEGORY_STORE_NAME = 'playlist_categories';
+const EPG_STORE_NAME = 'epg_cache';
 const IDB_BATCH_SIZE = 1000;
 
 interface PlaylistChunkManifest {
@@ -41,6 +43,9 @@ function openCacheDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(CATEGORY_STORE_NAME)) {
         db.createObjectStore(CATEGORY_STORE_NAME);
+      }
+      if (!db.objectStoreNames.contains(EPG_STORE_NAME)) {
+        db.createObjectStore(EPG_STORE_NAME);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -311,17 +316,73 @@ export async function deletePlaylistItemsFromCache(playlistId: string): Promise<
       if (db.objectStoreNames.contains(CATEGORY_STORE_NAME)) {
         storeNames.push(CATEGORY_STORE_NAME);
       }
+      if (db.objectStoreNames.contains(EPG_STORE_NAME)) {
+        storeNames.push(EPG_STORE_NAME);
+      }
       const tx = db.transaction(storeNames, 'readwrite');
       tx.objectStore(STORE_NAME).delete(playlistId);
       if (db.objectStoreNames.contains(CATEGORY_STORE_NAME)) {
         tx.objectStore(CATEGORY_STORE_NAME).delete(playlistId);
         tx.objectStore(CATEGORY_STORE_NAME).delete(`${playlistId}:fetched_movie_cats`);
       }
+      if (db.objectStoreNames.contains(EPG_STORE_NAME)) {
+        tx.objectStore(EPG_STORE_NAME).delete(`${playlistId}:epg_map`);
+        tx.objectStore(EPG_STORE_NAME).delete(`${playlistId}:epg_meta`);
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   } catch {
     // Ignore
+  }
+}
+
+export async function getMediaCacheStats(
+  playlistId: string,
+  fallbackItems: MediaItem[],
+  fallbackCats: CategoryItem[]
+): Promise<{
+  live: number;
+  movieCategories: number;
+  movies: number;
+  series: number;
+  epgCached: number;
+}> {
+  try {
+    const db = await openCacheDb();
+    const [liveItems, movieItems, seriesItems, cats, epgMeta] = await Promise.all([
+      loadPlaylistSectionFromCache(playlistId, 'live'),
+      loadPlaylistSectionFromCache(playlistId, 'movie'),
+      loadPlaylistSectionFromCache(playlistId, 'series'),
+      loadPlaylistCategoriesFromCache(playlistId),
+      db.objectStoreNames.contains(EPG_STORE_NAME)
+        ? idbGet<{ channelCount?: number }>(db, EPG_STORE_NAME, `${playlistId}:epg_meta`)
+        : Promise.resolve(undefined),
+    ]);
+
+    const liveCount =
+      liveItems.length > 0 ? liveItems.length : fallbackItems.filter((i) => i.type === 'live').length;
+    const movieCount =
+      movieItems.length > 0 ? movieItems.length : fallbackItems.filter((i) => i.type === 'movie').length;
+    const seriesCount =
+      seriesItems.length > 0 ? seriesItems.length : fallbackItems.filter((i) => i.type === 'series').length;
+    const effectiveCats = cats.length > 0 ? cats : fallbackCats;
+
+    return {
+      live: liveCount,
+      movieCategories: effectiveCats.filter((c) => c.type === 'movie').length,
+      movies: movieCount,
+      series: seriesCount,
+      epgCached: epgMeta?.channelCount || 0,
+    };
+  } catch {
+    return {
+      live: fallbackItems.filter((i) => i.type === 'live').length,
+      movieCategories: fallbackCats.filter((c) => c.type === 'movie').length,
+      movies: fallbackItems.filter((i) => i.type === 'movie').length,
+      series: fallbackItems.filter((i) => i.type === 'series').length,
+      epgCached: 0,
+    };
   }
 }
 
@@ -405,55 +466,67 @@ export async function fetchXtreamJson<T>(
 ): Promise<T> {
   const readTimeout = options?.timeoutMs ?? 30000;
   const connectTimeout = 15000;
+  const safeUrlLabel = url.replace(/password=[^&]+/gi, 'password=***');
 
   if (Capacitor.isNativePlatform()) {
-    const response = await withRequestTimeout(
-      CapacitorHttp.get({
-        url,
-        connectTimeout,
-        readTimeout,
-        headers: {
-          'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
-          Accept: 'application/json, text/plain, */*',
-        },
-      }),
-      Math.max(readTimeout, 30000),
-      url,
-      options?.signal
-    );
-
-    const data = response.data;
-    if (typeof data === 'string') {
-      const trimmed = data.trim();
-      if (trimmed.startsWith('<')) {
-        throw new Error(
-          `Server returned HTML instead of JSON (HTTP ${response.status}) for ${url}`
-        );
-      }
-      if (response.status >= 400) {
-        throw new Error(
-          `Xtream server responded with HTTP ${response.status} for ${url}`
-        );
-      }
-      if (!trimmed) {
-        return [] as unknown as T;
-      }
-      try {
-        return JSON.parse(trimmed) as T;
-      } catch {
-        throw new Error(
-          `Invalid JSON response (HTTP ${response.status}) from ${url}`
-        );
-      }
-    }
-
-    if (response.status >= 400) {
-      throw new Error(
-        `Xtream server responded with HTTP ${response.status} for ${url}`
+    try {
+      const response = await withRequestTimeout(
+        CapacitorHttp.get({
+          url,
+          connectTimeout,
+          readTimeout,
+          headers: {
+            'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+            Accept: 'application/json, text/plain, */*',
+          },
+        }),
+        Math.max(readTimeout, 30000),
+        safeUrlLabel,
+        options?.signal
       );
-    }
 
-    return data as T;
+      const data = response.data;
+      if (typeof data === 'string') {
+        const trimmed = data.trim();
+        if (trimmed.startsWith('<')) {
+          const msg = `Server returned HTML instead of JSON (HTTP ${response.status}) for ${safeUrlLabel}`;
+          logDiagnostic('error', 'xtream', msg, trimmed.slice(0, 240));
+          throw new Error(msg);
+        }
+        if (response.status >= 400) {
+          const msg = `Xtream server responded with HTTP ${response.status} for ${safeUrlLabel}`;
+          logDiagnostic('error', 'xtream', msg);
+          throw new Error(msg);
+        }
+        if (!trimmed) {
+          return [] as unknown as T;
+        }
+        try {
+          return JSON.parse(trimmed) as T;
+        } catch {
+          const msg = `Invalid JSON response (HTTP ${response.status}) from ${safeUrlLabel}`;
+          logDiagnostic('error', 'xtream', msg, trimmed.slice(0, 240));
+          throw new Error(msg);
+        }
+      }
+
+      if (response.status >= 400) {
+        const msg = `Xtream server responded with HTTP ${response.status} for ${safeUrlLabel}`;
+        logDiagnostic('error', 'xtream', msg);
+        throw new Error(msg);
+      }
+
+      return data as T;
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        logDiagnostic(
+          'error',
+          'xtream',
+          err instanceof Error ? err.message : `Native HTTP request failed for ${safeUrlLabel}`
+        );
+      }
+      throw err;
+    }
   }
 
   const res = await withRequestTimeout(
@@ -464,19 +537,21 @@ export async function fetchXtreamJson<T>(
       },
     }),
     readTimeout,
-    url,
+    safeUrlLabel,
     options?.signal
   );
 
   const rawText = await res.text();
   const trimmed = rawText.trim();
   if (trimmed.startsWith('<')) {
-    throw new Error(
-      `Server returned HTML instead of JSON (HTTP ${res.status}) for ${url}`
-    );
+    const msg = `Server returned HTML instead of JSON (HTTP ${res.status}) for ${safeUrlLabel}`;
+    logDiagnostic('error', 'xtream', msg, trimmed.slice(0, 240));
+    throw new Error(msg);
   }
   if (!res.ok) {
-    throw new Error(`Xtream server responded with HTTP ${res.status} for ${url}`);
+    const msg = `Xtream server responded with HTTP ${res.status} for ${safeUrlLabel}`;
+    logDiagnostic('error', 'xtream', msg);
+    throw new Error(msg);
   }
   if (!trimmed) {
     return [] as unknown as T;
@@ -484,7 +559,9 @@ export async function fetchXtreamJson<T>(
   try {
     return JSON.parse(trimmed) as T;
   } catch {
-    throw new Error(`Invalid JSON response (HTTP ${res.status}) from ${url}`);
+    const msg = `Invalid JSON response (HTTP ${res.status}) from ${safeUrlLabel}`;
+    logDiagnostic('error', 'xtream', msg, trimmed.slice(0, 240));
+    throw new Error(msg);
   }
 }
 
@@ -1610,6 +1687,278 @@ export async function fetchXtreamAccountInfo(
   return { accountInfo: conn.accountInfo, serverInfo: conn.serverInfo };
 }
 
+function decodeBase64Utf8(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.length < 4 ||
+    trimmed.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)
+  ) {
+    return raw;
+  }
+  try {
+    const bin = atob(trimmed);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim();
+    if (!decoded) return raw;
+    // Reject binary/control characters to avoid corrupting plain alphanumeric words
+    for (let i = 0; i < decoded.length; i++) {
+      const code = decoded.charCodeAt(i);
+      if (code < 9 || (code > 13 && code < 32) || code === 0xfffd) {
+        return raw;
+      }
+    }
+    // Accept decoded string if original ended in '=', contained '+', '/', or decoded introduces spaces/punctuation
+    if (trimmed.endsWith('=') || trimmed.includes('+') || trimmed.includes('/') || /[\s:.,!?'"()\-&]/.test(decoded)) {
+      return decoded;
+    }
+    return raw;
+  } catch {
+    return raw;
+  }
+}
+
+function parseTimestampAny(rawTs: unknown, fallbackStr?: unknown): number | undefined {
+  if (rawTs !== undefined && rawTs !== null && rawTs !== '') {
+    const num = Number(rawTs);
+    if (Number.isFinite(num) && num > 0) {
+      return num > 10_000_000_000 ? Math.floor(num / 1000) : Math.floor(num);
+    }
+  }
+  if (typeof fallbackStr === 'string' && fallbackStr.trim()) {
+    const str = fallbackStr.trim();
+    // XMLTV date format: YYYYMMDDHHMMSS +0000
+    const xmltvMatch = str.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-]\d{4}))?/);
+    if (xmltvMatch) {
+      const [, y, m, d, hh, mm, ss, tz] = xmltvMatch;
+      const isoTz = tz ? `${tz.slice(0, 3)}:${tz.slice(3)}` : 'Z';
+      const ms = Date.parse(`${y}-${m}-${d}T${hh}:${mm}:${ss}${isoTz}`);
+      if (Number.isFinite(ms)) return Math.floor(ms / 1000);
+    }
+    const ms = Date.parse(str.replace(' ', 'T'));
+    if (Number.isFinite(ms)) return Math.floor(ms / 1000);
+  }
+  return undefined;
+}
+
+function parseXtreamEpgRows(rows: Array<Record<string, unknown>>): EpgListing[] {
+  const mapped: EpgListing[] = rows.map((item, idx) => {
+    const rawTitle = String(item.title || 'Program');
+    const rawDesc = item.description ? String(item.description) : undefined;
+    const startTs = parseTimestampAny(item.start_timestamp, item.start);
+    const stopTs = parseTimestampAny(item.stop_timestamp, item.end);
+    return {
+      id: String(item.id || `${startTs || idx}-${idx}`),
+      title: decodeBase64Utf8(rawTitle),
+      description: rawDesc ? decodeBase64Utf8(rawDesc) : undefined,
+      start: String(item.start || ''),
+      end: String(item.end || ''),
+      startTimestamp: startTs,
+      stopTimestamp: stopTs,
+    };
+  });
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const upcoming = mapped.filter((e) => !e.stopTimestamp || e.stopTimestamp >= nowSec - 180);
+  const sourceList = upcoming.length > 0 ? upcoming : mapped;
+  return sourceList.sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .trim();
+}
+
+async function parseXmltvProgrammesAsync(
+  xmlText: string,
+  signal?: AbortSignal
+): Promise<Record<string, EpgListing[]>> {
+  const byChannel: Record<string, EpgListing[]> = {};
+  const nowSec = Math.floor(Date.now() / 1000);
+  const windowStart = nowSec - 3600;
+  const windowEnd = nowSec + 24 * 3600;
+
+  const progRegex = /<programme\s+([^>]+)>([\s\S]*?)<\/programme>/gi;
+  let match: RegExpExecArray | null;
+  let count = 0;
+
+  while ((match = progRegex.exec(xmlText)) !== null) {
+    if (signal?.aborted) break;
+    if (++count % 2000 === 0) {
+      await new Promise<void>((r) => window.setTimeout(r, 0));
+    }
+    const attrs = match[1];
+    const body = match[2];
+
+    const startMatch = attrs.match(/start=["']([^"']+)["']/i);
+    const stopMatch = attrs.match(/stop=["']([^"']+)["']/i);
+    const chanMatch = attrs.match(/channel=["']([^"']+)["']/i);
+    if (!chanMatch) continue;
+
+    const startTs = parseTimestampAny(undefined, startMatch?.[1]);
+    const stopTs = parseTimestampAny(undefined, stopMatch?.[1]);
+    if (stopTs && stopTs < windowStart) continue;
+    if (startTs && startTs > windowEnd) continue;
+
+    const titleMatch = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const descMatch = body.match(/<desc[^>]*>([\s\S]*?)<\/desc>/i);
+    const channelId = decodeXmlEntities(chanMatch[1]).toLowerCase();
+    if (!channelId || !titleMatch) continue;
+
+    const existing = byChannel[channelId] || [];
+    if (existing.length >= 10) continue;
+
+    existing.push({
+      id: `${channelId}-${startTs || existing.length}`,
+      title: decodeXmlEntities(titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')),
+      description: descMatch
+        ? decodeXmlEntities(descMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'))
+        : undefined,
+      start: startMatch?.[1] || '',
+      end: stopMatch?.[1] || '',
+      startTimestamp: startTs,
+      stopTimestamp: stopTs,
+    });
+    byChannel[channelId] = existing;
+  }
+
+  for (const key of Object.keys(byChannel)) {
+    byChannel[key].sort((a, b) => (a.startTimestamp || 0) - (b.startTimestamp || 0));
+  }
+
+  return byChannel;
+}
+
+export async function loadChannelEpgFromCache(
+  playlistId: string,
+  keys: Array<string | undefined>
+): Promise<EpgListing[]> {
+  try {
+    const db = await openCacheDb();
+    if (!db.objectStoreNames.contains(EPG_STORE_NAME)) return [];
+    const epgMap = await idbGet<Record<string, EpgListing[]>>(db, EPG_STORE_NAME, `${playlistId}:epg_map`);
+    if (!epgMap) return [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const rawKey of keys) {
+      if (!rawKey) continue;
+      const cleanKey = rawKey.trim().toLowerCase();
+      const list = epgMap[cleanKey] || epgMap[rawKey];
+      if (Array.isArray(list) && list.length > 0) {
+        const upcoming = list.filter((e) => !e.stopTimestamp || e.stopTimestamp >= nowSec - 180);
+        return upcoming.length > 0 ? upcoming : list;
+      }
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export async function syncPlaylistBackgroundEpg(
+  playlist: PlaylistProfile,
+  signal?: AbortSignal,
+  force = false
+): Promise<{ channelCount: number }> {
+  if (playlist.sourceType === 'starter') return { channelCount: 0 };
+  if (
+    playlist.sourceType === 'xtream' &&
+    (!playlist.serverUrl || !playlist.username || !playlist.password)
+  ) {
+    return { channelCount: 0 };
+  }
+  if (playlist.sourceType !== 'xtream' && !playlist.epgUrl) {
+    return { channelCount: 0 };
+  }
+
+  try {
+    const db = await openCacheDb();
+    if (!force && db.objectStoreNames.contains(EPG_STORE_NAME)) {
+      const meta = await idbGet<{ updatedAt?: number; channelCount?: number }>(
+        db,
+        EPG_STORE_NAME,
+        `${playlist.id}:epg_meta`
+      );
+      if (meta?.updatedAt && Date.now() - meta.updatedAt < 6 * 3600 * 1000 && (meta.channelCount || 0) > 0) {
+        return { channelCount: meta.channelCount || 0 };
+      }
+    }
+
+    let xmltvUrl = playlist.epgUrl || '';
+    if (playlist.sourceType === 'xtream' && playlist.serverUrl && playlist.username && playlist.password) {
+      const base = normalizeXtreamBase(playlist.serverUrl);
+      xmltvUrl = `${base}/xmltv.php?username=${encodeURIComponent(playlist.username)}&password=${encodeURIComponent(playlist.password)}`;
+    }
+    if (!xmltvUrl) return { channelCount: 0 };
+
+    let xmlText = '';
+    if (Capacitor.isNativePlatform()) {
+      const res = await withRequestTimeout(
+        CapacitorHttp.get({
+          url: xmltvUrl,
+          connectTimeout: 15000,
+          readTimeout: 45000,
+          responseType: 'text',
+          headers: {
+            'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+            Accept: 'application/xml, text/xml, */*',
+          },
+        }),
+        45000,
+        'xmltv',
+        signal
+      );
+      if (res.status >= 400) {
+        logDiagnostic('warn', 'epg', `Background XMLTV returned HTTP ${res.status}`);
+        return { channelCount: 0 };
+      }
+      xmlText = typeof res.data === 'string' ? res.data : '';
+    } else {
+      const proxyRes = await withRequestTimeout(
+        fetch(`/api/proxy/stream?url=${encodeURIComponent(xmltvUrl)}`, { signal }),
+        45000,
+        'xmltv-web',
+        signal
+      );
+      if (!proxyRes.ok) return { channelCount: 0 };
+      xmlText = await proxyRes.text();
+    }
+
+    if (!xmlText || !xmlText.includes('<programme')) {
+      return { channelCount: 0 };
+    }
+
+    const parsedMap = await parseXmltvProgrammesAsync(xmlText, signal);
+    const channelCount = Object.keys(parsedMap).length;
+    if (channelCount > 0 && db.objectStoreNames.contains(EPG_STORE_NAME)) {
+      await idbPut(db, EPG_STORE_NAME, `${playlist.id}:epg_map`, parsedMap);
+      await idbPut(db, EPG_STORE_NAME, `${playlist.id}:epg_meta`, {
+        updatedAt: Date.now(),
+        channelCount,
+      });
+    }
+    return { channelCount };
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      logDiagnostic(
+        'warn',
+        'epg',
+        'Background XMLTV EPG sync failed',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+    return { channelCount: 0 };
+  }
+}
+
 export async function fetchXtreamShortEpg(
   playlist: PlaylistProfile,
   streamId: number
@@ -1624,10 +1973,11 @@ export async function fetchXtreamShortEpg(
         password: playlist.password,
         action: 'get_short_epg',
         stream_id: String(streamId),
-        limit: '12',
+        limit: '6',
       });
       data = await fetchXtreamJson<{ epg_listings?: Array<Record<string, unknown>> }>(
-        `${baseUrl}/player_api.php?${params.toString()}`
+        `${baseUrl}/player_api.php?${params.toString()}`,
+        { timeoutMs: 12000 }
       );
     } else {
       const res = await fetch('/api/xtream/streams', {
@@ -1639,39 +1989,136 @@ export async function fetchXtreamShortEpg(
           password: playlist.password,
           action: 'get_short_epg',
           streamId,
-          limit: 12,
+          limit: 6,
         }),
       });
       if (!res.ok) return [];
       data = (await res.json()) as { epg_listings?: Array<Record<string, unknown>> };
     }
-    const listings = data.epg_listings || [];
-    return listings.map((item, idx) => {
-      let decodedTitle = String(item.title || 'Program');
-      let decodedDesc = item.description ? String(item.description) : undefined;
-      try {
-        if (/^[A-Za-z0-9+/=]+$/.test(decodedTitle) && decodedTitle.length > 8) {
-          decodedTitle = atob(decodedTitle);
-        }
-        if (decodedDesc && /^[A-Za-z0-9+/=]+$/.test(decodedDesc) && decodedDesc.length > 8) {
-          decodedDesc = atob(decodedDesc);
-        }
-      } catch {
-        // Keep raw string if not base64
-      }
-      return {
-        id: String(item.id || idx),
-        title: decodedTitle,
-        description: decodedDesc,
-        start: String(item.start || ''),
-        end: String(item.end || ''),
-        startTimestamp: item.start_timestamp ? Number(item.start_timestamp) : undefined,
-        stopTimestamp: item.stop_timestamp ? Number(item.stop_timestamp) : undefined,
-      };
-    });
-  } catch {
+    return parseXtreamEpgRows(Array.isArray(data?.epg_listings) ? data.epg_listings : []);
+  } catch (err) {
+    logDiagnostic(
+      'warn',
+      'epg',
+      `Short EPG failed for stream ${streamId}`,
+      err instanceof Error ? err.message : String(err)
+    );
     return [];
   }
+}
+
+export async function fetchDualModeChannelEpg(
+  playlist: PlaylistProfile,
+  item: MediaItem,
+  forceRefresh = false
+): Promise<{
+  listings: EpgListing[];
+  source: 'short_epg' | 'epg_table' | 'xmltv_cache' | 'none';
+  error?: string;
+}> {
+  if (item.type !== 'live') {
+    return { listings: [], source: 'none' };
+  }
+
+  let shortError: string | undefined;
+
+  // Mode 1: Instant Xtream Short EPG (get_short_epg&limit=6)
+  if (playlist.sourceType === 'xtream' && item.streamId && playlist.serverUrl && playlist.username && playlist.password) {
+    try {
+      let data: { epg_listings?: Array<Record<string, unknown>> };
+      if (Capacitor.isNativePlatform()) {
+        const baseUrl = normalizeXtreamBase(playlist.serverUrl);
+        const params = new URLSearchParams({
+          username: playlist.username,
+          password: playlist.password,
+          action: 'get_short_epg',
+          stream_id: String(item.streamId),
+          limit: '6',
+        });
+        data = await fetchXtreamJson<{ epg_listings?: Array<Record<string, unknown>> }>(
+          `${baseUrl}/player_api.php?${params.toString()}`,
+          { timeoutMs: 12000 }
+        );
+      } else {
+        const res = await fetch('/api/xtream/streams', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            serverUrl: playlist.serverUrl,
+            username: playlist.username,
+            password: playlist.password,
+            action: 'get_short_epg',
+            streamId: item.streamId,
+            limit: 6,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Short EPG returned HTTP ${res.status}`);
+        }
+        data = (await res.json()) as { epg_listings?: Array<Record<string, unknown>> };
+      }
+
+      const parsed = parseXtreamEpgRows(Array.isArray(data?.epg_listings) ? data.epg_listings : []);
+      if (parsed.length > 0) {
+        return { listings: parsed, source: 'short_epg' };
+      }
+    } catch (err) {
+      shortError = err instanceof Error ? err.message : 'Short EPG request failed';
+      logDiagnostic('warn', 'epg', `Short EPG error on ${item.name}`, shortError);
+    }
+  }
+
+  // Mode 2: Cached Background XMLTV (matched by epg_channel_id / tvgId / streamId)
+  const cached = await loadChannelEpgFromCache(playlist.id, [
+    item.epgChannelId,
+    item.tvgId,
+    item.streamId ? String(item.streamId) : undefined,
+    item.name,
+  ]);
+  if (cached.length > 0) {
+    return { listings: cached, source: 'xmltv_cache' };
+  }
+
+  // Mode 2b: On explicit manual Refresh EPG, also try Xtream get_simple_data_table or background XMLTV
+  if (forceRefresh) {
+    if (playlist.sourceType === 'xtream' && item.streamId && playlist.serverUrl && playlist.username && playlist.password) {
+      try {
+        const tableRows = await callXtreamAction(
+          playlist.serverUrl,
+          playlist.username,
+          playlist.password,
+          'get_simple_data_table',
+          undefined,
+          15000,
+          false,
+          { stream_id: String(item.streamId) }
+        );
+        const parsedTable = parseXtreamEpgRows(tableRows as Array<Record<string, unknown>>);
+        if (parsedTable.length > 0) {
+          return { listings: parsedTable.slice(0, 12), source: 'epg_table' };
+        }
+      } catch {
+        // Continue to XMLTV fallback
+      }
+    }
+
+    await syncPlaylistBackgroundEpg(playlist, undefined, true);
+    const synced = await loadChannelEpgFromCache(playlist.id, [
+      item.epgChannelId,
+      item.tvgId,
+      item.streamId ? String(item.streamId) : undefined,
+      item.name,
+    ]);
+    if (synced.length > 0) {
+      return { listings: synced, source: 'xmltv_cache' };
+    }
+  }
+
+  return {
+    listings: [],
+    source: 'none',
+    error: shortError,
+  };
 }
 
 export function buildPlayableUrl(rawUrl: string, useProxy: boolean): string {

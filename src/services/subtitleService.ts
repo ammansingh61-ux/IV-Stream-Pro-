@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { logDiagnostic } from './diagnosticService';
 
 export interface OnlineSubtitleResult {
   id: string;
@@ -76,18 +77,31 @@ async function nativeGetJson<T>(
       readTimeout: 15000,
       headers: {
         'User-Agent': 'NexaPlay v1.0',
-        Accept: 'application/json',
+        Accept: 'application/json, text/plain, */*',
         ...headers,
       },
     });
-    if (res.status >= 400) return null;
+    if (res.status >= 400) {
+      logDiagnostic('warn', 'subtitle', `HTTP ${res.status} for ${url}`);
+      return null;
+    }
     if (typeof res.data === 'string') {
       const trimmed = res.data.trim();
-      if (!trimmed || trimmed.startsWith('<')) return null;
+      if (!trimmed) return null;
+      if (trimmed.startsWith('<')) {
+        logDiagnostic('warn', 'subtitle', `HTML returned instead of JSON (HTTP ${res.status}) for ${url}`);
+        return null;
+      }
       return JSON.parse(trimmed) as T;
     }
     return (res.data as T) ?? null;
-  } catch {
+  } catch (err) {
+    logDiagnostic(
+      'error',
+      'subtitle',
+      `CapacitorHttp subtitle request failed for ${url}`,
+      err instanceof Error ? err.message : String(err)
+    );
     return null;
   }
 }
@@ -324,10 +338,12 @@ export async function loadOnlineSubtitleText(
   if (!Capacitor.isNativePlatform()) {
     const res = await fetch(`/api/subtitles/load?url=${encodeURIComponent(sub.url)}`);
     if (!res.ok) {
+      logDiagnostic('error', 'subtitle', `Web subtitle load failed (HTTP ${res.status}) for ${sub.url}`);
       throw new Error('Could not download subtitle file.');
     }
     const text = await res.text();
     if (text.trim().startsWith('<')) {
+      logDiagnostic('error', 'subtitle', `Web subtitle load returned HTML for ${sub.url}`);
       throw new Error('Subtitle server returned HTML instead of subtitle text.');
     }
     return text;
@@ -350,6 +366,7 @@ export async function loadOnlineSubtitleText(
       data: { file_id: sub.openSubtitlesFileId },
     });
     if (dlRes.status >= 400) {
+      logDiagnostic('error', 'subtitle', `OpenSubtitles download failed (HTTP ${dlRes.status})`);
       throw new Error(`OpenSubtitles download failed (HTTP ${dlRes.status}).`);
     }
     const dlJson =
@@ -357,6 +374,7 @@ export async function loadOnlineSubtitleText(
         ? (JSON.parse(dlRes.data) as { link?: string })
         : (dlRes.data as { link?: string });
     if (!dlJson?.link) {
+      logDiagnostic('error', 'subtitle', 'OpenSubtitles returned empty download link');
       throw new Error('OpenSubtitles did not return a download link.');
     }
     downloadUrl = dlJson.link;
@@ -374,6 +392,7 @@ export async function loadOnlineSubtitleText(
   });
 
   if (fileRes.status >= 400) {
+    logDiagnostic('error', 'subtitle', `Subtitle download HTTP ${fileRes.status} for ${downloadUrl}`);
     throw new Error(`Could not download subtitle file (HTTP ${fileRes.status}).`);
   }
 
@@ -382,6 +401,7 @@ export async function loadOnlineSubtitleText(
       ? fileRes.data
       : JSON.stringify(fileRes.data ?? '');
   if (text.trim().startsWith('<')) {
+    logDiagnostic('error', 'subtitle', `Subtitle download returned HTML instead of text for ${downloadUrl}`);
     throw new Error('Subtitle link returned HTML instead of .srt/.vtt text.');
   }
   return text;

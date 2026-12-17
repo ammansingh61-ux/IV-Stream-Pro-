@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, Heart, Loader2, Play, X } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Heart, Loader2, Play, X } from 'lucide-react';
 import { fetchXtreamSeriesDetail } from '../services/iptvService';
-import { launchExternalVlc } from '../utils/m3uParser';
 import type { EpisodeItem, MediaItem, PlaylistProfile, SeriesDetail } from '../types/iptv';
 import { MediaArtwork } from './MediaArtwork';
 
@@ -65,9 +65,13 @@ export function MediaDetailModal({
   const activeEpisodes =
     seriesDetail && selectedSeason ? seriesDetail.seasons[selectedSeason] || [] : [];
 
+  const isNative = Capacitor.isNativePlatform();
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm ${
+        isNative ? 'pt-8 p-0 sm:p-4' : 'p-0 sm:p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={item.name}
@@ -118,7 +122,11 @@ export function MediaDetailModal({
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div
+          className={`flex-1 overflow-y-auto p-6 space-y-6 ${
+            isNative ? 'pb-16' : ''
+          }`}
+        >
           <div className="flex flex-wrap items-center gap-3">
             {item.type === 'movie' && (
               <>
@@ -196,11 +204,18 @@ export function MediaDetailModal({
 
                   <div className="space-y-2">
                     {activeEpisodes.map((ep) => (
-                      <button
+                      <div
                         key={ep.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onPlayEpisode(item, ep)}
-                        className="group w-full flex items-center justify-between gap-4 rounded-2xl border border-white/8 bg-[#11151F] p-3.5 text-left transition-colors hover:border-blue-500/40 hover:bg-[#161B28]"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onPlayEpisode(item, ep);
+                          }
+                        }}
+                        className="group w-full cursor-pointer flex items-center justify-between gap-4 rounded-2xl border border-white/8 bg-[#11151F] p-3.5 text-left transition-colors hover:border-blue-500/40 hover:bg-[#161B28]"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
                           <span className="font-mono text-sm font-bold text-slate-400 group-hover:text-blue-400 tabular-nums w-8">
@@ -229,14 +244,19 @@ export function MediaDetailModal({
                           >
                             <span>VLC</span>
                           </button>
-                          <span
-                            onClick={() => onPlayEpisode(item, ep, 'auto')}
+                          <button
+                            type="button"
+                            aria-label={`Play ${ep.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onPlayEpisode(item, ep, 'auto');
+                            }}
                             className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-slate-300 group-hover:bg-blue-600 group-hover:text-white"
                           >
                             <Play className="h-4 w-4 fill-current" />
-                          </span>
+                          </button>
                         </div>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 </>

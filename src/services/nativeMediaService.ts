@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
 
 type UnknownNativePlugin = Record<string, (...args: unknown[]) => Promise<unknown> | unknown>;
 
@@ -186,22 +187,21 @@ export async function exitNativeOrWebPip(): Promise<void> {
 export async function lockNativeOrientation(
   mode: 'landscape' | 'portrait' | 'unlock'
 ): Promise<void> {
-  const plugins = getNativePlugins();
-  const plugin = plugins?.ScreenOrientation;
-  if (plugin) {
+  if (Capacitor.isNativePlatform()) {
     try {
-      if (mode === 'unlock' && typeof plugin.unlock === 'function') {
-        await plugin.unlock();
-      } else if (mode !== 'unlock' && typeof plugin.lock === 'function') {
-        await plugin.lock({ orientation: mode });
+      if (mode === 'unlock') {
+        await ScreenOrientation.unlock();
+      } else {
+        await ScreenOrientation.lock({ orientation: mode });
       }
+      return;
     } catch {
-      // Fallback to Screen Orientation API
+      // Fallback to browser Screen Orientation API below
     }
   }
 
   try {
-    const scrOrientation = screen.orientation as ScreenOrientation & {
+    const scrOrientation = screen.orientation as globalThis.ScreenOrientation & {
       lock?: (orientation: string) => Promise<void>;
       unlock?: () => void;
     };

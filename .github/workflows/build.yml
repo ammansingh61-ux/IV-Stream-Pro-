@@ -20,9 +20,14 @@ jobs:
       - name: Install dependencies and Capacitor
         run: |
           npm install --legacy-peer-deps
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/status-bar @capacitor/assets capacitor-video-player --legacy-peer-deps
-          node scripts/generate-icon.mjs || true
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/assets capacitor-video-player sharp --legacy-peer-deps
           npm run build
+      - name: Generate Crisp 1024x1024 Icon
+        run: |
+          mkdir -p assets
+          if [ -f "public/icon.svg" ]; then
+            node -e "const sharp = require('sharp'); sharp('public/icon.svg').resize(1024, 1024).png().toFile('assets/icon.png').then(() => console.log('Icon generated'));"
+          fi
       - name: Create Config, Add Android, and Enable PiP
         run: |
           cat << 'EOF' > capacitor.config.json

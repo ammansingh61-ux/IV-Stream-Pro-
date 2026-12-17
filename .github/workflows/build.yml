@@ -45,10 +45,11 @@ jobs:
           python3 -c '
           import xml.etree.ElementTree as ET
           path = "android/app/src/main/AndroidManifest.xml"
-          ET.register_namespace("android", "http://android.com")
+          uri = "http://android.com"
+          ET.register_namespace("android", uri)
           tree = ET.parse(path)
           root = tree.getroot()
-          ns = "{http://android.com}"
+          ns = "{" + uri + "}"
           app = root.find("application")
           app.set(ns + "usesCleartextTraffic", "true")
           for act in app.findall("activity"):

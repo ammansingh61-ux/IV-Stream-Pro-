@@ -22,9 +22,19 @@ jobs:
           npm install --legacy-peer-deps
           npm install @capacitor/core @capacitor/cli @capacitor/android capacitor-video-player --legacy-peer-deps
           npm run build
-      - name: Initialize and Add Android
+      - name: Create Config and Add Android
         run: |
-          npx cap init "IV Stream Pro" com.ivstreampro.app --web-dir=dist || true
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.ivstreampro.app",
+            "appName": "IV Stream Pro",
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "http",
+              "cleartext": true
+            }
+          }
+          EOF
           npx cap add android
           sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' android/app/src/main/AndroidManifest.xml
           npx cap sync

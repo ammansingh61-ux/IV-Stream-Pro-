@@ -1,3 +1,4 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   CategoryItem,
   EpisodeItem,
@@ -9,7 +10,7 @@ import type {
   XtreamServerInfo,
   XtreamUserInfo,
 } from '../types/iptv';
-import { detectIsSports } from '../utils/m3uParser';
+import { detectIsSports, parseM3UContent } from '../utils/m3uParser';
 
 const DB_NAME = 'velastream_media_cache';
 const DB_VERSION = 1;
@@ -86,11 +87,105 @@ export interface M3UConnectResponse {
   };
 }
 
+function normalizeXtreamBase(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withProtocol);
+  } catch {
+    throw new Error('Invalid Xtream server URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Invalid Xtream server URL. Use http:// or https://.');
+  }
+  let base = `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  base = base.replace(/\/player_api\.php$/i, '').replace(/\/+$/, '');
+  return base;
+}
+
+async function nativeXtreamGet<T>(fullApiUrl: string): Promise<T> {
+  const response = await CapacitorHttp.get({
+    url: fullApiUrl,
+    headers: {
+      'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+      Accept: 'application/json, text/plain, */*',
+    },
+  });
+
+  const data = response.data;
+  if (typeof data === 'string') {
+    const trimmed = data.trim();
+    if (trimmed.startsWith('<')) {
+      throw new Error(
+        `Server returned HTML instead of JSON (HTTP ${response.status}) for ${fullApiUrl}`
+      );
+    }
+    if (response.status >= 400) {
+      throw new Error(
+        `Xtream server responded with HTTP ${response.status} for ${fullApiUrl}`
+      );
+    }
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      throw new Error(
+        `Invalid JSON response (HTTP ${response.status}) from ${fullApiUrl}`
+      );
+    }
+  }
+
+  if (response.status >= 400) {
+    throw new Error(
+      `Xtream server responded with HTTP ${response.status} for ${fullApiUrl}`
+    );
+  }
+
+  return data as T;
+}
+
 export async function parseM3USource(payload: {
   url?: string;
   content?: string;
   playlistId?: string;
 }): Promise<M3UConnectResponse> {
+  if (Capacitor.isNativePlatform()) {
+    const targetId = payload.playlistId || `m3u-${Date.now()}`;
+    let rawText = typeof payload.content === 'string' ? payload.content : '';
+    if (payload.url && !rawText) {
+      const response = await CapacitorHttp.get({
+        url: payload.url.trim(),
+        headers: {
+          'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+          Accept: '*/*',
+        },
+        responseType: 'text',
+      });
+      if (response.status >= 400) {
+        throw new Error(
+          `Playlist server returned HTTP ${response.status} for ${payload.url}`
+        );
+      }
+      rawText =
+        typeof response.data === 'string'
+          ? response.data
+          : JSON.stringify(response.data ?? '');
+      if (rawText.trim().startsWith('<') && !rawText.includes('#EXTINF')) {
+        throw new Error(
+          `Playlist URL returned HTML instead of M3U (HTTP ${response.status}) for ${payload.url}`
+        );
+      }
+    }
+    if (!rawText || rawText.trim().length === 0) {
+      throw new Error('Playlist content is empty.');
+    }
+    const parsed = parseM3UContent(rawText, targetId);
+    return {
+      playlistId: targetId,
+      ...parsed,
+    };
+  }
+
   const res = await fetch('/api/m3u/parse', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -115,26 +210,17 @@ export interface XtreamConnectResult {
   categories: CategoryItem[];
 }
 
-export async function connectXtreamPortal(params: {
-  serverUrl: string;
-  username: string;
-  password: string;
-}): Promise<XtreamConnectResult> {
-  const res = await fetch('/api/xtream/connect', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to connect to Xtream Codes server.');
-  }
-
-  const rawUser = data.userInfo || {};
-  const rawServer = data.serverInfo || {};
-
+function buildXtreamConnectResult(
+  normalizedServerUrl: string,
+  rawUser: Record<string, unknown>,
+  rawServer: Record<string, unknown>,
+  liveCategories: RawXtreamCategory[],
+  vodCategories: RawXtreamCategory[],
+  seriesCategories: RawXtreamCategory[],
+  fallbackUsername: string
+): XtreamConnectResult {
   const accountInfo: XtreamUserInfo = {
-    username: String(rawUser.username || params.username),
+    username: String(rawUser.username || fallbackUsername),
     status: String(rawUser.status || 'Active'),
     expDate: rawUser.exp_date ? String(rawUser.exp_date) : undefined,
     isTrial: rawUser.is_trial ? String(rawUser.is_trial) : undefined,
@@ -173,17 +259,92 @@ export async function connectXtreamPortal(params: {
     });
 
   const categories: CategoryItem[] = [
-    ...mapCategories(data.liveCategories || [], 'live'),
-    ...mapCategories(data.vodCategories || [], 'movie'),
-    ...mapCategories(data.seriesCategories || [], 'series'),
+    ...mapCategories(liveCategories || [], 'live'),
+    ...mapCategories(vodCategories || [], 'movie'),
+    ...mapCategories(seriesCategories || [], 'series'),
   ];
 
   return {
-    normalizedServerUrl: data.normalizedServerUrl,
+    normalizedServerUrl,
     accountInfo,
     serverInfo,
     categories,
   };
+}
+
+export async function connectXtreamPortal(params: {
+  serverUrl: string;
+  username: string;
+  password: string;
+}): Promise<XtreamConnectResult> {
+  if (Capacitor.isNativePlatform()) {
+    const base = normalizeXtreamBase(params.serverUrl);
+    const authParams = new URLSearchParams({
+      username: params.username,
+      password: params.password,
+    });
+    const fullApiUrl = `${base}/player_api.php?${authParams.toString()}`;
+    const authData = await nativeXtreamGet<{
+      user_info?: Record<string, unknown>;
+      server_info?: Record<string, unknown>;
+    }>(fullApiUrl);
+
+    const userInfo = authData?.user_info;
+    if (
+      !userInfo ||
+      (userInfo.auth !== 1 && userInfo.auth !== '1' && userInfo.status !== 'Active')
+    ) {
+      throw new Error(
+        'Authentication failed. Check your Xtream username, password, or server URL.'
+      );
+    }
+
+    const fetchCategory = async (action: string): Promise<RawXtreamCategory[]> => {
+      try {
+        const catUrl = `${base}/player_api.php?${authParams.toString()}&action=${action}`;
+        const json = await nativeXtreamGet<unknown>(catUrl);
+        return Array.isArray(json) ? (json as RawXtreamCategory[]) : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const [liveCategories, vodCategories, seriesCategories] = await Promise.all([
+      fetchCategory('get_live_categories'),
+      fetchCategory('get_vod_categories'),
+      fetchCategory('get_series_categories'),
+    ]);
+
+    return buildXtreamConnectResult(
+      base,
+      userInfo,
+      authData.server_info || {},
+      liveCategories,
+      vodCategories,
+      seriesCategories,
+      params.username
+    );
+  }
+
+  const res = await fetch('/api/xtream/connect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to connect to Xtream Codes server.');
+  }
+
+  return buildXtreamConnectResult(
+    data.normalizedServerUrl,
+    data.userInfo || {},
+    data.serverInfo || {},
+    data.liveCategories || [],
+    data.vodCategories || [],
+    data.seriesCategories || [],
+    params.username
+  );
 }
 
 export async function fetchXtreamAllStreams(
@@ -194,6 +355,25 @@ export async function fetchXtreamAllStreams(
   }
 
   const callAction = async (action: string) => {
+    if (Capacitor.isNativePlatform()) {
+      const base = normalizeXtreamBase(playlist.serverUrl!);
+      const params = new URLSearchParams({
+        username: playlist.username!,
+        password: playlist.password!,
+        action,
+      });
+      const fullApiUrl = `${base}/player_api.php?${params.toString()}`;
+      try {
+        const data = await nativeXtreamGet<unknown>(fullApiUrl);
+        return Array.isArray(data) ? data : [];
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('HTML instead of JSON')) {
+          throw err;
+        }
+        return [];
+      }
+    }
+
     const res = await fetch('/api/xtream/streams', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -361,26 +541,45 @@ export async function fetchXtreamSeriesDetail(
     };
   }
 
-  const res = await fetch('/api/xtream/streams', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      serverUrl: playlist.serverUrl,
-      username: playlist.username,
-      password: playlist.password,
-      action: 'get_series_info',
-      seriesId: seriesItem.streamId,
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error('Could not load series episodes.');
-  }
-
-  const data = (await res.json()) as {
+  let data: {
     info?: Record<string, unknown>;
     episodes?: Record<string, Array<Record<string, unknown>>>;
   };
+
+  if (Capacitor.isNativePlatform()) {
+    const baseUrl = normalizeXtreamBase(playlist.serverUrl);
+    const params = new URLSearchParams({
+      username: playlist.username,
+      password: playlist.password,
+      action: 'get_series_info',
+      series_id: String(seriesItem.streamId),
+    });
+    data = await nativeXtreamGet<{
+      info?: Record<string, unknown>;
+      episodes?: Record<string, Array<Record<string, unknown>>>;
+    }>(`${baseUrl}/player_api.php?${params.toString()}`);
+  } else {
+    const res = await fetch('/api/xtream/streams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serverUrl: playlist.serverUrl,
+        username: playlist.username,
+        password: playlist.password,
+        action: 'get_series_info',
+        seriesId: seriesItem.streamId,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error('Could not load series episodes.');
+    }
+
+    data = (await res.json()) as {
+      info?: Record<string, unknown>;
+      episodes?: Record<string, Array<Record<string, unknown>>>;
+    };
+  }
 
   const base = playlist.serverUrl.replace(/\/+$/, '');
   const u = encodeURIComponent(playlist.username);
@@ -431,20 +630,35 @@ export async function fetchXtreamShortEpg(
 ): Promise<EpgListing[]> {
   if (!playlist.serverUrl || !playlist.username || !playlist.password) return [];
   try {
-    const res = await fetch('/api/xtream/streams', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        serverUrl: playlist.serverUrl,
+    let data: { epg_listings?: Array<Record<string, unknown>> };
+    if (Capacitor.isNativePlatform()) {
+      const baseUrl = normalizeXtreamBase(playlist.serverUrl);
+      const params = new URLSearchParams({
         username: playlist.username,
         password: playlist.password,
         action: 'get_short_epg',
-        streamId,
-        limit: 4,
-      }),
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { epg_listings?: Array<Record<string, unknown>> };
+        stream_id: String(streamId),
+        limit: '4',
+      });
+      data = await nativeXtreamGet<{ epg_listings?: Array<Record<string, unknown>> }>(
+        `${baseUrl}/player_api.php?${params.toString()}`
+      );
+    } else {
+      const res = await fetch('/api/xtream/streams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverUrl: playlist.serverUrl,
+          username: playlist.username,
+          password: playlist.password,
+          action: 'get_short_epg',
+          streamId,
+          limit: 4,
+        }),
+      });
+      if (!res.ok) return [];
+      data = (await res.json()) as { epg_listings?: Array<Record<string, unknown>> };
+    }
     const listings = data.epg_listings || [];
     return listings.map((item, idx) => {
       let decodedTitle = String(item.title || 'Program');
@@ -476,7 +690,7 @@ export async function fetchXtreamShortEpg(
 
 export function buildPlayableUrl(rawUrl: string, useProxy: boolean): string {
   if (!rawUrl) return '';
-  if (!useProxy) return rawUrl;
+  if (Capacitor.isNativePlatform() || !useProxy) return rawUrl;
   if (rawUrl.startsWith('/api/proxy/stream')) return rawUrl;
   return `/api/proxy/stream?url=${encodeURIComponent(rawUrl)}`;
 }

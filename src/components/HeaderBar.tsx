@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { ChevronDown, Plus, Search, Settings, SlidersHorizontal } from 'lucide-react';
 import type { NavTab, PlaylistProfile } from '../types/iptv';
 import { InfinityLogo } from './InfinityLogo';
@@ -31,8 +32,13 @@ export function HeaderBar({
   onOpenSearch,
   onOpenSettings,
 }: HeaderBarProps) {
+  const isNative = Capacitor.isNativePlatform();
   return (
-    <header className="sticky top-0 z-30 border-b border-white/8 bg-[#06070A]/90 backdrop-blur-md">
+    <header
+      className={`sticky top-0 z-30 border-b border-white/8 bg-[#06070A]/90 backdrop-blur-md ${
+        isNative ? 'pt-10' : ''
+      }`}
+    >
       {/* Primary Top Bar Contract: Brand — Nav Links — Primary Action */}
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:h-16">
         <button

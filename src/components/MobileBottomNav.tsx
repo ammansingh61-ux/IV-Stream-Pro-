@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Clapperboard, Home, MonitorPlay, Trophy, Tv } from 'lucide-react';
 import type { NavTab } from '../types/iptv';
 
@@ -19,10 +20,13 @@ const MOBILE_TABS: Array<{
 ];
 
 export function MobileBottomNav({ activeTab, onSelectTab }: MobileBottomNavProps) {
+  const isNative = Capacitor.isNativePlatform();
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="md:hidden fixed bottom-2 inset-x-3 z-40 rounded-2xl border border-white/10 bg-[#101218]/92 backdrop-blur-lg shadow-2xl shadow-black/70"
+      className={`md:hidden fixed bottom-2 inset-x-3 z-40 rounded-2xl border border-white/10 bg-[#101218]/92 backdrop-blur-lg shadow-2xl shadow-black/70 ${
+        isNative ? 'pb-14' : ''
+      }`}
     >
       <div className="grid grid-cols-5 items-center h-14 px-1">
         {MOBILE_TABS.map((tab) => {

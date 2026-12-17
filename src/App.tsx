@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { HeaderBar } from './components/HeaderBar';
 import { HomeView } from './components/HomeView';
 import { MediaCatalogView } from './components/MediaCatalogView';
@@ -527,7 +528,7 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main>
+      <main className={Capacitor.isNativePlatform() ? 'pb-32' : undefined}>
         {settingsOpen ? (
           <SettingsView
             settings={settings}

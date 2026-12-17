@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <radialGradient id="bg-glow-left" cx="32%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.28" />
+      <stop offset="65%" stop-color="#1D4ED8" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#09090B" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="bg-glow-right" cx="68%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.30" />
+      <stop offset="65%" stop-color="#0891B2" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#09090B" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="infinity-grad" x1="150" y1="512" x2="874" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="35%" stop-color="#3B82F6" />
+      <stop offset="70%" stop-color="#06B6D4" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="infinity-highlight" x1="180" y1="380" x2="844" y2="644" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.55" />
+      <stop offset="50%" stop-color="#67E8F9" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#A5F3FC" stop-opacity="0.65" />
+    </linearGradient>
+    <linearGradient id="play-grad" x1="674" y1="462" x2="758" y2="562" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <filter id="neon-glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="24" result="blur1" />
+      <feGaussianBlur stdDeviation="8" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur1" />
+        <feMergeNode in="blur2" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="play-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="10" result="pblur" />
+      <feMerge>
+        <feMergeNode in="pblur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Deep dark rounded square background (#09090b) -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="#09090B" />
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#bg-glow-left)" />
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#bg-glow-right)" />
+  <rect x="4" y="4" width="1016" height="1016" rx="220" ry="220" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2" />
+
+  <!-- Outer soft glow behind infinity symbol -->
+  <path
+    d="M 317.75 364 C 230.9 364 160.5 430.26 160.5 512 C 160.5 593.74 230.9 660 317.75 660 C 410.25 660 465.75 571.2 512 512 C 558.25 452.8 613.75 364 706.25 364 C 793.1 364 863.5 430.26 863.5 512 C 863.5 593.74 793.1 660 706.25 660 C 613.75 660 558.25 571.2 512 512 C 465.75 452.8 410.25 364 317.75 364 Z"
+    stroke="url(#infinity-grad)"
+    stroke-width="76"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    filter="url(#neon-glow)"
+  />
+
+  <!-- Crisp inner specular highlight -->
+  <path
+    d="M 317.75 364 C 230.9 364 160.5 430.26 160.5 512 C 160.5 593.74 230.9 660 317.75 660 C 410.25 660 465.75 571.2 512 512 C 558.25 452.8 613.75 364 706.25 364 C 793.1 364 863.5 430.26 863.5 512 C 863.5 593.74 793.1 660 706.25 660 C 613.75 660 558.25 571.2 512 512 C 465.75 452.8 410.25 364 317.75 364 Z"
+    stroke="url(#infinity-highlight)"
+    stroke-width="20"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Subtle glowing play triangle inside the right loop -->
+  <path
+    d="M 684 466 L 758 512 L 684 558 Z"
+    fill="url(#play-grad)"
+    fill-opacity="0.9"
+    stroke="url(#play-grad)"
+    stroke-width="14"
+    stroke-linejoin="round"
+    filter="url(#play-glow)"
+  />
+</svg>

@@ -443,6 +443,11 @@ export function VideoPlayerModal({
   const hudTimerRef = useRef<number | null>(null);
   const lockHintTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const waitingTimerRef = useRef<number | null>(null);
+  const hasPlaybackStartedRef = useRef(false);
+  const lastProgressTimeRef = useRef(0);
+  const lastDecodedFramesRef = useRef(0);
+  const mseErrorCleanupRef = useRef<(() => void) | null>(null);
   const lastTapRef = useRef<{ time: number; x: number } | null>(null);
 
   initialProgressRef.current = initialProgressSeconds;
@@ -568,7 +573,24 @@ export function VideoPlayerModal({
     probedBackgroundRef.current = false;
   }, [episodeLabel, initialStreamMode, item.id, item.name, item.streamUrl, playlist.useProxy, settings.defaultPlayer]);
 
+  const clearLoadingState = useCallback(() => {
+    if (waitingTimerRef.current) {
+      window.clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+    }
+    hasPlaybackStartedRef.current = true;
+    setLoading(false);
+  }, []);
+
   const cleanupEngines = useCallback(async () => {
+    if (waitingTimerRef.current) {
+      window.clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+    }
+    if (mseErrorCleanupRef.current) {
+      mseErrorCleanupRef.current();
+      mseErrorCleanupRef.current = null;
+    }
     if (shakaRef.current) {
       const player = shakaRef.current;
       shakaRef.current = null;
@@ -663,6 +685,9 @@ export function VideoPlayerModal({
       if (cancelled) return;
 
       setErrorMsg(null);
+      hasPlaybackStartedRef.current = false;
+      lastProgressTimeRef.current = 0;
+      lastDecodedFramesRef.current = 0;
       setLoading(true);
       setLevels([]);
       setActiveLevel(-1);
@@ -989,7 +1014,11 @@ export function VideoPlayerModal({
             enableWorker: false,
             enableStashBuffer: true,
             stashInitialSize: item.type === 'live' ? 128 : 384,
-            liveBufferLatencyChasing: item.type === 'live',
+            liveBufferLatencyChasing: false,
+            liveSync: item.type === 'live' && settings.bufferMode === 'fast',
+            liveSyncMaxLatency: 3.5,
+            liveSyncTargetLatency: 1.8,
+            liveSyncPlaybackRate: 1.08,
             autoCleanupSourceBuffer: true,
             autoCleanupMaxBackwardDuration: 20,
             autoCleanupMinBackwardDuration: 10,
@@ -1021,6 +1050,9 @@ export function VideoPlayerModal({
           }
         };
         window.addEventListener('error', onMseError);
+        mseErrorCleanupRef.current = () => {
+          window.removeEventListener('error', onMseError);
+        };
 
         player.on(mpegts.Events.ERROR, (_type, detail) => {
           if (cancelled) return;
@@ -1040,13 +1072,27 @@ export function VideoPlayerModal({
         });
         player.on(mpegts.Events.STATISTICS_INFO, (stats: { decodedFrames?: number; speed?: number }) => {
           if (cancelled) return;
-          if ((stats.decodedFrames !== undefined && stats.decodedFrames > 0) || (stats.speed !== undefined && stats.speed > 0)) {
-            setLoading(false);
+          const decoded = stats.decodedFrames ?? 0;
+          const framesAdvanced = decoded > lastDecodedFramesRef.current;
+          if (decoded > 0) {
+            lastDecodedFramesRef.current = decoded;
+          }
+          if (
+            framesAdvanced ||
+            decoded > 0 ||
+            (!video.paused && video.readyState >= 2 && (video.currentTime > 0 || (stats.speed ?? 0) > 0))
+          ) {
+            clearLoadingState();
           }
         });
         player.on(mpegts.Events.MEDIA_INFO, () => {
           if (cancelled) return;
-          setLoading(false);
+          if (video.paused) {
+            video.play().catch(() => {});
+          }
+          if (video.readyState >= 2 || video.currentTime > 0) {
+            clearLoadingState();
+          }
         });
         video.play().catch(() => {});
       } else if (engine === 'hls' && Hls.isSupported()) {
@@ -1732,6 +1778,29 @@ export function VideoPlayerModal({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  // Safeguard: never leave the loading overlay visible once video frames/time are advancing
+  useEffect(() => {
+    if (!loading || errorMsg) return;
+    const timer = window.setInterval(() => {
+      const v = videoRef.current;
+      if (!v || v.paused || v.ended || v.readyState < 2) return;
+      const decodedFrames =
+        typeof v.getVideoPlaybackQuality === 'function'
+          ? v.getVideoPlaybackQuality().totalVideoFrames
+          : 0;
+      if (
+        v.currentTime > 0.05 ||
+        v.currentTime > lastProgressTimeRef.current ||
+        decodedFrames > lastDecodedFramesRef.current
+      ) {
+        if (v.currentTime > 0) lastProgressTimeRef.current = v.currentTime;
+        if (decodedFrames > 0) lastDecodedFramesRef.current = decodedFrames;
+        clearLoadingState();
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [clearLoadingState, errorMsg, loading]);
+
   useEffect(() => {
     revealHud();
     return () => {
@@ -1739,6 +1808,7 @@ export function VideoPlayerModal({
       if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);
       if (seekFlashTimerRef.current) window.clearTimeout(seekFlashTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (waitingTimerRef.current) window.clearTimeout(waitingTimerRef.current);
     };
   }, [revealHud]);
 
@@ -1822,17 +1892,26 @@ export function VideoPlayerModal({
           ref={videoRef}
           preload="auto"
           playsInline
-          onPlay={() => {
+          onPlay={(e) => {
             setIsPlaying(true);
-            setLoading(false);
+            if (e.currentTarget.readyState >= 2 || e.currentTarget.currentTime > 0) {
+              clearLoadingState();
+            }
             if (videoRef.current && item.type !== 'live') {
               videoRef.current.playbackRate = playbackRate;
             }
           }}
-          onPlaying={() => setLoading(false)}
-          onLoadedData={() => setLoading(false)}
+          onPlaying={() => {
+            setIsPlaying(true);
+            clearLoadingState();
+          }}
+          onLoadedData={() => {
+            if (videoRef.current && videoRef.current.readyState >= 2) {
+              clearLoadingState();
+            }
+          }}
           onCanPlay={() => {
-            setLoading(false);
+            clearLoadingState();
             if (
               item.type !== 'live' &&
               !probedBackgroundRef.current &&
@@ -1843,15 +1922,61 @@ export function VideoPlayerModal({
               void fetchStreamTracksMetadata(activeRawUrlRef.current);
             }
           }}
+          onCanPlayThrough={clearLoadingState}
+          onSeeked={(e) => {
+            const v = e.currentTarget;
+            if (!v.paused && v.readyState >= 2) {
+              clearLoadingState();
+            }
+          }}
+          onProgress={(e) => {
+            const v = e.currentTarget;
+            if (!v.paused && v.readyState >= 2 && v.currentTime > 0.05) {
+              clearLoadingState();
+            }
+          }}
           onPause={() => {
             setIsPlaying(false);
             setShowHud(true);
           }}
-          onWaiting={() => setLoading(true)}
+          onWaiting={(e) => {
+            const v = e.currentTarget;
+            if (!hasPlaybackStartedRef.current) {
+              setLoading(true);
+              return;
+            }
+            const startTime = v.currentTime;
+            const startFrames =
+              typeof v.getVideoPlaybackQuality === 'function'
+                ? v.getVideoPlaybackQuality().totalVideoFrames
+                : 0;
+            if (waitingTimerRef.current) {
+              window.clearTimeout(waitingTimerRef.current);
+            }
+            waitingTimerRef.current = window.setTimeout(() => {
+              waitingTimerRef.current = null;
+              const current = videoRef.current;
+              if (!current || current.paused || current.ended) return;
+              const currentFrames =
+                typeof current.getVideoPlaybackQuality === 'function'
+                  ? current.getVideoPlaybackQuality().totalVideoFrames
+                  : 0;
+              if (
+                current.readyState < 3 &&
+                current.currentTime === startTime &&
+                currentFrames === startFrames
+              ) {
+                setLoading(true);
+              }
+            }, 800);
+          }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
-            if (v.currentTime > 0.1) {
-              setLoading(false);
+            if (v.currentTime > 0.05 || v.currentTime !== lastProgressTimeRef.current) {
+              lastProgressTimeRef.current = v.currentTime;
+              if (v.readyState >= 2 || v.currentTime > 0.05) {
+                clearLoadingState();
+              }
             }
             setCurrentTime(v.currentTime);
             if (Number.isFinite(v.duration)) {

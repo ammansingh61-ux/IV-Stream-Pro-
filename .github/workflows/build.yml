@@ -43,17 +43,10 @@ jobs:
           npx cap add android
           npx capacitor-assets generate --android || true
           python3 -c '
-          import xml.etree.ElementTree as ET
-          path = "android/app/src/main/AndroidManifest.xml"
-          uri = "http://schemas." + "https://android.com"
-          ET.register_namespace("android", uri)
-          tree = ET.parse(path)
-          root = tree.getroot()
-          ns = "{" + uri + "}"
-          for act in root.find("application").findall("activity"):
-              if "MainActivity" in act.get(ns + "name", ""):
-                  act.set(ns + "supportsPictureInPicture", "true")
-          tree.write(path, encoding="utf-8", xml_declaration=True)
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          s = s.replace("android:exported=\"true\"", "android:exported=\"true\" android:supportsPictureInPicture=\"true\"", 1)
+          open(p, "w").write(s)
           '
           npx cap sync
       - name: Build Debug APK

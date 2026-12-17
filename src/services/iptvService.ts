@@ -104,14 +104,70 @@ function normalizeXtreamBase(rawUrl: string): string {
   return base;
 }
 
-async function nativeXtreamGet<T>(fullApiUrl: string): Promise<T> {
-  const response = await CapacitorHttp.get({
-    url: fullApiUrl,
-    headers: {
-      'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
-      Accept: 'application/json, text/plain, */*',
-    },
+function withRequestTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  urlLabel: string,
+  signal?: AbortSignal
+): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Request cancelled', 'AbortError'));
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`Connection timed out after ${Math.round(timeoutMs / 1000)}s for ${urlLabel}`));
+    }, timeoutMs);
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new DOMException('Request cancelled', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    promise.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
   });
+}
+
+async function nativeXtreamGet<T>(
+  fullApiUrl: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? 15000;
+  const response = await withRequestTimeout(
+    CapacitorHttp.get({
+      url: fullApiUrl,
+      connectTimeout: 15000,
+      readTimeout: 15000,
+      headers: {
+        'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+        Accept: 'application/json, text/plain, */*',
+      },
+    }),
+    timeoutMs,
+    fullApiUrl,
+    options?.signal
+  );
 
   const data = response.data;
   if (typeof data === 'string') {
@@ -144,23 +200,33 @@ async function nativeXtreamGet<T>(fullApiUrl: string): Promise<T> {
   return data as T;
 }
 
-export async function parseM3USource(payload: {
-  url?: string;
-  content?: string;
-  playlistId?: string;
-}): Promise<M3UConnectResponse> {
+export async function parseM3USource(
+  payload: {
+    url?: string;
+    content?: string;
+    playlistId?: string;
+  },
+  signal?: AbortSignal
+): Promise<M3UConnectResponse> {
   if (Capacitor.isNativePlatform()) {
     const targetId = payload.playlistId || `m3u-${Date.now()}`;
     let rawText = typeof payload.content === 'string' ? payload.content : '';
     if (payload.url && !rawText) {
-      const response = await CapacitorHttp.get({
-        url: payload.url.trim(),
-        headers: {
-          'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
-          Accept: '*/*',
-        },
-        responseType: 'text',
-      });
+      const response = await withRequestTimeout(
+        CapacitorHttp.get({
+          url: payload.url.trim(),
+          connectTimeout: 15000,
+          readTimeout: 15000,
+          headers: {
+            'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+            Accept: '*/*',
+          },
+          responseType: 'text',
+        }),
+        45000,
+        payload.url.trim(),
+        signal
+      );
       if (response.status >= 400) {
         throw new Error(
           `Playlist server returned HTTP ${response.status} for ${payload.url}`
@@ -190,6 +256,7 @@ export async function parseM3USource(payload: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal,
   });
   const data = await res.json();
   if (!res.ok) {
@@ -242,26 +309,10 @@ function buildXtreamConnectResult(
     timeNow: rawServer.time_now ? String(rawServer.time_now) : undefined,
   };
 
-  const mapCategories = (
-    list: RawXtreamCategory[],
-    type: MediaSection
-  ): CategoryItem[] =>
-    list.map((cat) => {
-      const name = String(cat.category_name || 'Uncategorized').trim();
-      const rawId = String(cat.category_id ?? name);
-      return {
-        id: `${type}:${rawId}`,
-        name,
-        type,
-        count: 0,
-        isSports: detectIsSports(name, name),
-      };
-    });
-
   const categories: CategoryItem[] = [
-    ...mapCategories(liveCategories || [], 'live'),
-    ...mapCategories(vodCategories || [], 'movie'),
-    ...mapCategories(seriesCategories || [], 'series'),
+    ...mapRawCategories(liveCategories, 'live'),
+    ...mapRawCategories(vodCategories, 'movie'),
+    ...mapRawCategories(seriesCategories, 'series'),
   ];
 
   return {
@@ -272,11 +323,217 @@ function buildXtreamConnectResult(
   };
 }
 
-export async function connectXtreamPortal(params: {
-  serverUrl: string;
-  username: string;
-  password: string;
-}): Promise<XtreamConnectResult> {
+function mapRawCategories(list: RawXtreamCategory[], type: MediaSection): CategoryItem[] {
+  return list.map((cat) => {
+    const name = String(cat.category_name || 'Uncategorized').trim();
+    const rawId = String(cat.category_id ?? name);
+    return {
+      id: `${type}:${rawId}`,
+      name,
+      type,
+      count: 0,
+      isSports: detectIsSports(name, name),
+    };
+  });
+}
+
+function mapLiveStreamsToItems(
+  playlist: PlaylistProfile,
+  liveList: unknown[],
+  categories: CategoryItem[]
+): { items: MediaItem[]; categories: CategoryItem[] } {
+  const categoryNameLookup = new Map<string, string>();
+  const categoryCountMap = new Map<string, number>();
+
+  for (const cat of categories) {
+    categoryNameLookup.set(cat.id, cat.name);
+    categoryCountMap.set(cat.id, 0);
+  }
+
+  const base = (playlist.serverUrl || '').replace(/\/+$/, '');
+  const u = encodeURIComponent(playlist.username || '');
+  const p = encodeURIComponent(playlist.password || '');
+
+  const allowedFormats = (playlist.accountInfo?.allowedOutputFormats || []).map((f) =>
+    String(f).toLowerCase()
+  );
+  const preferTs =
+    allowedFormats.length > 0 && !allowedFormats.includes('m3u8') && allowedFormats.includes('ts');
+  const liveExt = preferTs ? 'ts' : 'm3u8';
+
+  const items: MediaItem[] = [];
+
+  for (let i = 0; i < liveList.length; i++) {
+    const row = liveList[i] as Record<string, unknown>;
+    const streamId = Number(row.stream_id || 0);
+    const rawCatId = String(row.category_id || 'uncategorized');
+    const catKey = `live:${rawCatId}`;
+    const catName = categoryNameLookup.get(catKey) || 'Live TV';
+    const name = String(row.name || `Channel ${i + 1}`);
+    const isSports = detectIsSports(name, catName);
+    categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
+
+    items.push({
+      id: `${playlist.id}-live-${streamId || i}`,
+      playlistId: playlist.id,
+      type: 'live',
+      name,
+      streamId,
+      channelNumber: Number(row.num || i + 1),
+      streamUrl: `${base}/live/${u}/${p}/${streamId}.${liveExt}`,
+      logo: row.stream_icon ? String(row.stream_icon) : undefined,
+      categoryId: catKey,
+      categoryName: catName,
+      isSports,
+      epgChannelId: row.epg_channel_id ? String(row.epg_channel_id) : undefined,
+      added: row.added ? String(row.added) : undefined,
+    });
+  }
+
+  const updatedCategories = categories.map((cat) => ({
+    ...cat,
+    count: categoryCountMap.get(cat.id) ?? cat.count,
+  }));
+
+  return { items, categories: updatedCategories };
+}
+
+function mapVodAndSeriesToItems(
+  playlist: PlaylistProfile,
+  vodList: unknown[],
+  seriesList: unknown[],
+  categories: CategoryItem[]
+): { items: MediaItem[]; categories: CategoryItem[] } {
+  const categoryNameLookup = new Map<string, string>();
+  const categoryCountMap = new Map<string, number>();
+
+  for (const cat of categories) {
+    categoryNameLookup.set(cat.id, cat.name);
+    categoryCountMap.set(cat.id, cat.count || 0);
+  }
+
+  const base = (playlist.serverUrl || '').replace(/\/+$/, '');
+  const u = encodeURIComponent(playlist.username || '');
+  const p = encodeURIComponent(playlist.password || '');
+
+  const items: MediaItem[] = [];
+
+  for (let i = 0; i < vodList.length; i++) {
+    const row = vodList[i] as Record<string, unknown>;
+    const streamId = Number(row.stream_id || 0);
+    const rawCatId = String(row.category_id || 'uncategorized');
+    const catKey = `movie:${rawCatId}`;
+    const catName = categoryNameLookup.get(catKey) || 'Movies';
+    const name = String(row.name || `Movie ${i + 1}`);
+    const ext = row.container_extension ? String(row.container_extension) : 'mp4';
+    categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
+
+    items.push({
+      id: `${playlist.id}-movie-${streamId || i}`,
+      playlistId: playlist.id,
+      type: 'movie',
+      name,
+      streamId,
+      streamUrl: `${base}/movie/${u}/${p}/${streamId}.${ext}`,
+      logo: row.stream_icon ? String(row.stream_icon) : undefined,
+      categoryId: catKey,
+      categoryName: catName,
+      isSports: detectIsSports(name, catName),
+      rating: row.rating ? String(row.rating) : undefined,
+      containerExtension: ext,
+      added: row.added ? String(row.added) : undefined,
+    });
+  }
+
+  for (let i = 0; i < seriesList.length; i++) {
+    const row = seriesList[i] as Record<string, unknown>;
+    const seriesId = Number(row.series_id || 0);
+    const rawCatId = String(row.category_id || 'uncategorized');
+    const catKey = `series:${rawCatId}`;
+    const catName = categoryNameLookup.get(catKey) || 'Series';
+    const name = String(row.name || `Series ${i + 1}`);
+    categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
+
+    const backdrops = Array.isArray(row.backdrop_path) ? row.backdrop_path : [];
+    items.push({
+      id: `${playlist.id}-series-${seriesId || i}`,
+      playlistId: playlist.id,
+      type: 'series',
+      name,
+      streamId: seriesId,
+      streamUrl: '',
+      logo: row.cover ? String(row.cover) : undefined,
+      backdrop: backdrops[0] ? String(backdrops[0]) : undefined,
+      categoryId: catKey,
+      categoryName: catName,
+      isSports: detectIsSports(name, catName),
+      rating: row.rating ? String(row.rating) : undefined,
+      plot: row.plot ? String(row.plot) : undefined,
+      genre: row.genre ? String(row.genre) : undefined,
+      year: row.releaseDate ? String(row.releaseDate).slice(0, 4) : undefined,
+    });
+  }
+
+  const updatedCategories = categories.map((cat) => ({
+    ...cat,
+    count: categoryCountMap.get(cat.id) ?? cat.count,
+  }));
+
+  return { items, categories: updatedCategories };
+}
+
+async function callXtreamAction(
+  serverUrl: string,
+  username: string,
+  password: string,
+  action: string,
+  signal?: AbortSignal,
+  timeoutMs = 35000
+): Promise<unknown[]> {
+  if (Capacitor.isNativePlatform()) {
+    const base = normalizeXtreamBase(serverUrl);
+    const params = new URLSearchParams({
+      username,
+      password,
+      action,
+    });
+    const fullApiUrl = `${base}/player_api.php?${params.toString()}`;
+    try {
+      const data = await nativeXtreamGet<unknown>(fullApiUrl, { timeoutMs, signal });
+      return Array.isArray(data) ? data : [];
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      if (err instanceof Error && err.message.includes('HTML instead of JSON')) {
+        throw err;
+      }
+      return [];
+    }
+  }
+
+  const res = await fetch('/api/xtream/streams', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      serverUrl,
+      username,
+      password,
+      action,
+    }),
+    signal,
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+export async function connectXtreamPortal(
+  params: {
+    serverUrl: string;
+    username: string;
+    password: string;
+  },
+  signal?: AbortSignal
+): Promise<XtreamConnectResult> {
   if (Capacitor.isNativePlatform()) {
     const base = normalizeXtreamBase(params.serverUrl);
     const authParams = new URLSearchParams({
@@ -287,7 +544,7 @@ export async function connectXtreamPortal(params: {
     const authData = await nativeXtreamGet<{
       user_info?: Record<string, unknown>;
       server_info?: Record<string, unknown>;
-    }>(fullApiUrl);
+    }>(fullApiUrl, { timeoutMs: 15000, signal });
 
     const userInfo = authData?.user_info;
     if (
@@ -302,9 +559,10 @@ export async function connectXtreamPortal(params: {
     const fetchCategory = async (action: string): Promise<RawXtreamCategory[]> => {
       try {
         const catUrl = `${base}/player_api.php?${authParams.toString()}&action=${action}`;
-        const json = await nativeXtreamGet<unknown>(catUrl);
+        const json = await nativeXtreamGet<unknown>(catUrl, { timeoutMs: 15000, signal });
         return Array.isArray(json) ? (json as RawXtreamCategory[]) : [];
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') throw err;
         return [];
       }
     };
@@ -330,6 +588,7 @@ export async function connectXtreamPortal(params: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+    signal,
   });
   const data = await res.json();
   if (!res.ok) {
@@ -347,52 +606,229 @@ export async function connectXtreamPortal(params: {
   );
 }
 
+export async function connectXtreamLiveFirst(
+  params: {
+    playlistId: string;
+    name: string;
+    serverUrl: string;
+    username: string;
+    password: string;
+    useProxy: boolean;
+  },
+  signal?: AbortSignal
+): Promise<{
+  profile: PlaylistProfile;
+  liveItems: MediaItem[];
+}> {
+  let normalizedServerUrl = params.serverUrl;
+  let accountInfo: XtreamUserInfo;
+  let serverInfo: XtreamServerInfo;
+  let initialCategories: CategoryItem[] = [];
+
+  if (Capacitor.isNativePlatform()) {
+    const base = normalizeXtreamBase(params.serverUrl);
+    normalizedServerUrl = base;
+    const authParams = new URLSearchParams({
+      username: params.username,
+      password: params.password,
+    });
+    const fullApiUrl = `${base}/player_api.php?${authParams.toString()}`;
+    const authData = await nativeXtreamGet<{
+      user_info?: Record<string, unknown>;
+      server_info?: Record<string, unknown>;
+    }>(fullApiUrl, { timeoutMs: 15000, signal });
+
+    const userInfo = authData?.user_info;
+    if (
+      !userInfo ||
+      (userInfo.auth !== 1 && userInfo.auth !== '1' && userInfo.status !== 'Active')
+    ) {
+      throw new Error(
+        'Authentication failed. Check your Xtream username, password, or server URL.'
+      );
+    }
+
+    const parsedAuth = buildXtreamConnectResult(
+      base,
+      userInfo,
+      authData.server_info || {},
+      [],
+      [],
+      [],
+      params.username
+    );
+    accountInfo = parsedAuth.accountInfo;
+    serverInfo = parsedAuth.serverInfo;
+
+    const [liveCatsRaw, liveList] = await Promise.all([
+      callXtreamAction(base, params.username, params.password, 'get_live_categories', signal, 15000),
+      callXtreamAction(base, params.username, params.password, 'get_live_streams', signal, 30000),
+    ]);
+
+    initialCategories = mapRawCategories(liveCatsRaw as RawXtreamCategory[], 'live');
+    const baseProfile: PlaylistProfile = {
+      id: params.playlistId,
+      name: params.name || new URL(base).hostname,
+      sourceType: 'xtream',
+      serverUrl: base,
+      username: params.username,
+      password: params.password,
+      useProxy: params.useProxy,
+      lastSynced: Date.now(),
+      accountInfo,
+      serverInfo,
+      categories: initialCategories,
+      counts: { live: 0, movie: 0, series: 0, sports: 0 },
+    };
+
+    const mapped = mapLiveStreamsToItems(baseProfile, liveList, initialCategories);
+    return {
+      profile: {
+        ...baseProfile,
+        categories: mapped.categories,
+        counts: {
+          live: mapped.items.length,
+          movie: 0,
+          series: 0,
+          sports: mapped.items.filter((i) => i.isSports).length,
+        },
+      },
+      liveItems: mapped.items,
+    };
+  }
+
+  // Web mode: connect & fetch Live streams first
+  const conn = await connectXtreamPortal(
+    {
+      serverUrl: params.serverUrl,
+      username: params.username,
+      password: params.password,
+    },
+    signal
+  );
+
+  const baseProfile: PlaylistProfile = {
+    id: params.playlistId,
+    name: params.name || new URL(conn.normalizedServerUrl).hostname,
+    sourceType: 'xtream',
+    serverUrl: conn.normalizedServerUrl,
+    username: params.username,
+    password: params.password,
+    useProxy: params.useProxy,
+    lastSynced: Date.now(),
+    accountInfo: conn.accountInfo,
+    serverInfo: conn.serverInfo,
+    categories: conn.categories,
+    counts: { live: 0, movie: 0, series: 0, sports: 0 },
+  };
+
+  const liveList = await callXtreamAction(
+    conn.normalizedServerUrl,
+    params.username,
+    params.password,
+    'get_live_streams',
+    signal,
+    30000
+  );
+  const mapped = mapLiveStreamsToItems(baseProfile, liveList, conn.categories);
+
+  return {
+    profile: {
+      ...baseProfile,
+      categories: mapped.categories,
+      counts: {
+        live: mapped.items.length,
+        movie: 0,
+        series: 0,
+        sports: mapped.items.filter((i) => i.isSports).length,
+      },
+    },
+    liveItems: mapped.items,
+  };
+}
+
+export async function fetchXtreamVodAndSeries(
+  playlist: PlaylistProfile,
+  liveItems: MediaItem[],
+  signal?: AbortSignal
+): Promise<{ items: MediaItem[]; categories: CategoryItem[] }> {
+  if (!playlist.serverUrl || !playlist.username || !playlist.password) {
+    return { items: liveItems, categories: playlist.categories };
+  }
+
+  const [vodCatsRaw, seriesCatsRaw, vodList, seriesList] = await Promise.all([
+    Capacitor.isNativePlatform()
+      ? callXtreamAction(
+          playlist.serverUrl,
+          playlist.username,
+          playlist.password,
+          'get_vod_categories',
+          signal,
+          15000
+        )
+      : Promise.resolve([]),
+    Capacitor.isNativePlatform()
+      ? callXtreamAction(
+          playlist.serverUrl,
+          playlist.username,
+          playlist.password,
+          'get_series_categories',
+          signal,
+          15000
+        )
+      : Promise.resolve([]),
+    callXtreamAction(
+      playlist.serverUrl,
+      playlist.username,
+      playlist.password,
+      'get_vod_streams',
+      signal,
+      45000
+    ),
+    callXtreamAction(
+      playlist.serverUrl,
+      playlist.username,
+      playlist.password,
+      'get_series',
+      signal,
+      45000
+    ),
+  ]);
+
+  const liveCategories = playlist.categories.filter((c) => c.type === 'live');
+  const vodCategories = Capacitor.isNativePlatform()
+    ? mapRawCategories(vodCatsRaw as RawXtreamCategory[], 'movie')
+    : playlist.categories.filter((c) => c.type === 'movie');
+  const seriesCategories = Capacitor.isNativePlatform()
+    ? mapRawCategories(seriesCatsRaw as RawXtreamCategory[], 'series')
+    : playlist.categories.filter((c) => c.type === 'series');
+
+  const combinedCategories = [...liveCategories, ...vodCategories, ...seriesCategories];
+  const mappedVodSeries = mapVodAndSeriesToItems(
+    playlist,
+    vodList,
+    seriesList,
+    combinedCategories
+  );
+
+  return {
+    items: [...liveItems, ...mappedVodSeries.items],
+    categories: mappedVodSeries.categories,
+  };
+}
+
 export async function fetchXtreamAllStreams(
-  playlist: PlaylistProfile
+  playlist: PlaylistProfile,
+  signal?: AbortSignal
 ): Promise<{ items: MediaItem[]; categories: CategoryItem[] }> {
   if (!playlist.serverUrl || !playlist.username || !playlist.password) {
     return { items: [], categories: playlist.categories };
   }
 
-  const callAction = async (action: string) => {
-    if (Capacitor.isNativePlatform()) {
-      const base = normalizeXtreamBase(playlist.serverUrl!);
-      const params = new URLSearchParams({
-        username: playlist.username!,
-        password: playlist.password!,
-        action,
-      });
-      const fullApiUrl = `${base}/player_api.php?${params.toString()}`;
-      try {
-        const data = await nativeXtreamGet<unknown>(fullApiUrl);
-        return Array.isArray(data) ? data : [];
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('HTML instead of JSON')) {
-          throw err;
-        }
-        return [];
-      }
-    }
-
-    const res = await fetch('/api/xtream/streams', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        serverUrl: playlist.serverUrl,
-        username: playlist.username,
-        password: playlist.password,
-        action,
-      }),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : [];
-  };
-
   const [liveList, vodList, seriesList] = await Promise.all([
-    callAction('get_live_streams'),
-    callAction('get_vod_streams'),
-    callAction('get_series'),
+    callXtreamAction(playlist.serverUrl, playlist.username, playlist.password, 'get_live_streams', signal),
+    callXtreamAction(playlist.serverUrl, playlist.username, playlist.password, 'get_vod_streams', signal),
+    callXtreamAction(playlist.serverUrl, playlist.username, playlist.password, 'get_series', signal),
   ]);
 
   const categoryNameLookup = new Map<string, string>();

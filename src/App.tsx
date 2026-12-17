@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { AlertCircle, Loader2, X } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
 import { HomeView } from './components/HomeView';
 import { MediaCatalogView } from './components/MediaCatalogView';
@@ -16,9 +17,11 @@ import {
   STARTER_PLAYLIST_ID,
 } from './data/starterPlaylist';
 import {
+  connectXtreamLiveFirst,
   connectXtreamPortal,
   deletePlaylistItemsFromCache,
   fetchXtreamAllStreams,
+  fetchXtreamVodAndSeries,
   loadPlaylistItemsFromCache,
   parseM3USource,
   savePlaylistItemsToCache,
@@ -47,7 +50,7 @@ const STORAGE_KEYS = {
 const DEFAULT_SETTINGS: AppSettings = {
   autoUpdateOnLaunch: false,
   showChannelNumbers: true,
-  defaultProxyEnabled: true,
+  defaultProxyEnabled: !Capacitor.isNativePlatform(),
   bufferMode: 'balanced',
   defaultAspect: 'fit',
   resumeVodProgress: true,
@@ -126,6 +129,13 @@ export default function App() {
   >(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [isRefreshingPlaylist, setIsRefreshingPlaylist] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<{
+    message: string;
+    error?: string;
+  } | null>(null);
+  const syncAbortRef = useRef<AbortController | null>(null);
+  const activePlaylistIdRef = useRef(activePlaylistId);
+  activePlaylistIdRef.current = activePlaylistId;
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
   const [previousChannel, setPreviousChannel] = useState<MediaItem | null>(null);
   const [playingState, setPlayingState] = useState<{
@@ -412,6 +422,150 @@ export default function App() {
     });
   };
 
+  const handleCancelBackgroundSync = () => {
+    syncAbortRef.current?.abort();
+    syncAbortRef.current = null;
+    setSyncStatus(null);
+  };
+
+  const handleStartXtreamConnect = (payload: {
+    name: string;
+    serverUrl: string;
+    username: string;
+    password: string;
+    useProxy: boolean;
+  }) => {
+    syncAbortRef.current?.abort();
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+
+    const playlistId = `xtream-${Date.now()}`;
+    setSyncStatus({ message: 'Connecting to Xtream & loading Live TV...' });
+
+    void (async () => {
+      try {
+        const { profile, liveItems } = await connectXtreamLiveFirst(
+          {
+            playlistId,
+            name: payload.name,
+            serverUrl: payload.serverUrl,
+            username: payload.username,
+            password: payload.password,
+            useProxy: payload.useProxy,
+          },
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+
+        await savePlaylistItemsToCache(profile.id, liveItems);
+        setPlaylists((prev) => [profile, ...prev]);
+        setActivePlaylistId(profile.id);
+        setItems(liveItems);
+        setSelectedCategoryId('all');
+        if (liveItems.length > 0) {
+          setActiveTab('live');
+        } else {
+          setActiveTab('home');
+        }
+
+        setSyncStatus({
+          message: 'Live TV loaded · Syncing Movies & Series in background...',
+        });
+
+        const { items: fullItems, categories: fullCategories } =
+          await fetchXtreamVodAndSeries(profile, liveItems, controller.signal);
+        if (controller.signal.aborted) return;
+
+        const finalProfile: PlaylistProfile = {
+          ...profile,
+          categories: fullCategories,
+          lastSynced: Date.now(),
+          counts: {
+            live: fullItems.filter((i) => i.type === 'live').length,
+            movie: fullItems.filter((i) => i.type === 'movie').length,
+            series: fullItems.filter((i) => i.type === 'series').length,
+            sports: fullItems.filter((i) => i.isSports).length,
+          },
+        };
+
+        await savePlaylistItemsToCache(finalProfile.id, fullItems);
+        setPlaylists((prev) =>
+          prev.map((p) => (p.id === finalProfile.id ? finalProfile : p))
+        );
+        if (activePlaylistIdRef.current === finalProfile.id) {
+          setItems(fullItems);
+        }
+        setSyncStatus(null);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setSyncStatus({
+          message: '',
+          error: err instanceof Error ? err.message : 'Failed to connect to Xtream server.',
+        });
+      } finally {
+        if (syncAbortRef.current === controller) {
+          syncAbortRef.current = null;
+        }
+      }
+    })();
+  };
+
+  const handleStartM3uUrlConnect = (payload: {
+    name: string;
+    url: string;
+    epgUrl?: string;
+    useProxy: boolean;
+  }) => {
+    syncAbortRef.current?.abort();
+    const controller = new AbortController();
+    syncAbortRef.current = controller;
+
+    const playlistId = `m3u-${Date.now()}`;
+    setSyncStatus({ message: 'Syncing playlist in background...' });
+
+    void (async () => {
+      try {
+        const parsed = await parseM3USource(
+          { url: payload.url, playlistId },
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+
+        let defaultName = 'M3U Playlist';
+        try {
+          defaultName = new URL(payload.url).hostname;
+        } catch {
+          // Keep fallback
+        }
+
+        const profile: PlaylistProfile = {
+          id: playlistId,
+          name: payload.name || defaultName,
+          sourceType: 'm3u_url',
+          m3uUrl: payload.url,
+          epgUrl: payload.epgUrl,
+          useProxy: payload.useProxy,
+          lastSynced: Date.now(),
+          categories: parsed.categories,
+          counts: parsed.counts,
+        };
+
+        await handlePlaylistAdded(profile, parsed.items);
+        setSyncStatus(null);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setSyncStatus({
+          message: '',
+          error: err instanceof Error ? err.message : 'Failed to load M3U playlist.',
+        });
+      } finally {
+        if (syncAbortRef.current === controller) {
+          syncAbortRef.current = null;
+        }
+      }
+    })();
+  };
+
   const handleToggleProxy = (playlistId: string) => {
     setPlaylists((prev) =>
       prev.map((p) => (p.id === playlistId ? { ...p, useProxy: !p.useProxy } : p))
@@ -528,6 +682,53 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
+      {syncStatus && (
+        <div className="mx-auto max-w-7xl px-4 pt-2.5 sm:px-6">
+          {syncStatus.error ? (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3.5 py-2 text-xs text-rose-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span className="truncate">{syncStatus.error}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncStatus(null);
+                    setConnectModalTab('xtream');
+                  }}
+                  className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/40"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncStatus(null)}
+                  aria-label="Dismiss error"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg text-rose-300 hover:bg-white/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-500/12 px-3.5 py-2 text-xs text-blue-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-blue-400" />
+                <span className="truncate font-medium">{syncStatus.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelBackgroundSync}
+                className="shrink-0 rounded-lg border border-blue-400/30 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-100 hover:bg-blue-600/35"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <main className={Capacitor.isNativePlatform() ? 'pb-32' : undefined}>
         {settingsOpen ? (
           <SettingsView
@@ -594,6 +795,8 @@ export default function App() {
           onClose={() => setConnectModalTab(null)}
           onPlaylistAdded={handlePlaylistAdded}
           onPlaylistUpdated={handlePlaylistUpdated}
+          onStartXtreamConnect={handleStartXtreamConnect}
+          onStartM3uUrlConnect={handleStartM3uUrlConnect}
           onSwitchPlaylist={(id) => {
             setActivePlaylistId(id);
             setSelectedCategoryId('all');

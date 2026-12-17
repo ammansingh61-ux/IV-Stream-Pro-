@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -30,6 +31,19 @@ interface PlaylistModalProps {
   onClose: () => void;
   onPlaylistAdded: (profile: PlaylistProfile, items: MediaItem[]) => void;
   onPlaylistUpdated: (profile: PlaylistProfile, items?: MediaItem[]) => void;
+  onStartXtreamConnect: (payload: {
+    name: string;
+    serverUrl: string;
+    username: string;
+    password: string;
+    useProxy: boolean;
+  }) => void;
+  onStartM3uUrlConnect: (payload: {
+    name: string;
+    url: string;
+    epgUrl?: string;
+    useProxy: boolean;
+  }) => void;
   onSwitchPlaylist: (playlistId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   onToggleProxy: (playlistId: string) => void;
@@ -55,11 +69,16 @@ export function PlaylistModal({
   onClose,
   onPlaylistAdded,
   onPlaylistUpdated,
+  onStartXtreamConnect,
+  onStartM3uUrlConnect,
   onSwitchPlaylist,
   onDeletePlaylist,
   onToggleProxy,
   defaultProxyEnabled = true,
 }: PlaylistModalProps) {
+  const isNative = Capacitor.isNativePlatform();
+  const defaultProxyState = isNative ? false : defaultProxyEnabled;
+
   const [tab, setTab] = useState<ModalTab>(initialTab);
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -70,20 +89,21 @@ export function PlaylistModal({
   const [xtreamServer, setXtreamServer] = useState('');
   const [xtreamUser, setXtreamUser] = useState('');
   const [xtreamPass, setXtreamPass] = useState('');
-  const [xtreamProxy, setXtreamProxy] = useState(defaultProxyEnabled);
+  const [xtreamProxy, setXtreamProxy] = useState(defaultProxyState);
 
   // M3U URL form state
   const [m3uName, setM3uName] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
   const [m3uEpgUrl, setM3uEpgUrl] = useState('');
-  const [m3uProxy, setM3uProxy] = useState(defaultProxyEnabled);
+  const [m3uProxy, setM3uProxy] = useState(defaultProxyState);
 
   // M3U File / Paste state
   const [fileNameLabel, setFileNameLabel] = useState('');
   const [rawM3uText, setRawM3uText] = useState('');
-  const [fileProxy, setFileProxy] = useState(defaultProxyEnabled);
+  const [fileProxy, setFileProxy] = useState(defaultProxyState);
 
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Edit playlist state
   const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
@@ -118,99 +138,41 @@ export function PlaylistModal({
     setEditResync(false);
   };
 
-  const handleXtreamSubmit = async (e: FormEvent) => {
+  const handleXtreamSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    setStatusMessage('Authenticating with Xtream Codes portal...');
-    setLoading(true);
-    try {
-      const conn = await connectXtreamPortal({
-        serverUrl: xtreamServer.trim(),
-        username: xtreamUser.trim(),
-        password: xtreamPass.trim(),
-      });
-
-      const playlistId = `xtream-${Date.now()}`;
-      const baseProfile: PlaylistProfile = {
-        id: playlistId,
-        name: xtreamName.trim() || new URL(conn.normalizedServerUrl).hostname,
-        sourceType: 'xtream',
-        serverUrl: conn.normalizedServerUrl,
-        username: xtreamUser.trim(),
-        password: xtreamPass.trim(),
-        useProxy: xtreamProxy,
-        lastSynced: Date.now(),
-        accountInfo: conn.accountInfo,
-        serverInfo: conn.serverInfo,
-        categories: conn.categories,
-        counts: { live: 0, movie: 0, series: 0, sports: 0 },
-      };
-
-      setStatusMessage(
-        `Connected (${conn.categories.length} categories). Loading Live, VOD & Series streams...`
-      );
-      const { items, categories } = await fetchXtreamAllStreams(baseProfile);
-
-      const finalProfile: PlaylistProfile = {
-        ...baseProfile,
-        categories,
-        counts: {
-          live: items.filter((i) => i.type === 'live').length,
-          movie: items.filter((i) => i.type === 'movie').length,
-          series: items.filter((i) => i.type === 'series').length,
-          sports: items.filter((i) => i.isSports).length,
-        },
-      };
-
-      onPlaylistAdded(finalProfile, items);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Connection failed.');
-      setStatusMessage(null);
-    } finally {
-      setLoading(false);
+    const serverUrl = xtreamServer.trim();
+    const username = xtreamUser.trim();
+    const password = xtreamPass.trim();
+    if (!serverUrl || !username || !password) {
+      setError('Server URL, username, and password are required.');
+      return;
     }
+    onStartXtreamConnect({
+      name: xtreamName.trim(),
+      serverUrl,
+      username,
+      password,
+      useProxy: xtreamProxy,
+    });
+    onClose();
   };
 
-  const handleM3uUrlSubmit = async (e: FormEvent) => {
+  const handleM3uUrlSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    setStatusMessage('Fetching and parsing M3U playlist...');
-    setLoading(true);
-    try {
-      const playlistId = `m3u-${Date.now()}`;
-      const parsed = await parseM3USource({
-        url: m3uUrl.trim(),
-        playlistId,
-      });
-
-      let defaultName = 'M3U Playlist';
-      try {
-        defaultName = new URL(m3uUrl.trim()).hostname;
-      } catch {
-        // Keep fallback
-      }
-
-      const profile: PlaylistProfile = {
-        id: playlistId,
-        name: m3uName.trim() || defaultName,
-        sourceType: 'm3u_url',
-        m3uUrl: m3uUrl.trim(),
-        epgUrl: m3uEpgUrl.trim() || undefined,
-        useProxy: m3uProxy,
-        lastSynced: Date.now(),
-        categories: parsed.categories,
-        counts: parsed.counts,
-      };
-
-      onPlaylistAdded(profile, parsed.items);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load M3U playlist.');
-      setStatusMessage(null);
-    } finally {
-      setLoading(false);
+    const url = m3uUrl.trim();
+    if (!url) {
+      setError('M3U playlist URL is required.');
+      return;
     }
+    onStartM3uUrlConnect({
+      name: m3uName.trim(),
+      url,
+      epgUrl: m3uEpgUrl.trim() || undefined,
+      useProxy: m3uProxy,
+    });
+    onClose();
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -456,65 +418,56 @@ export function PlaylistModal({
       aria-label="Connect Streaming Source"
     >
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#0D1017] shadow-2xl">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-white/8 px-6 py-4">
-          <div>
-            <h2 className="font-display text-lg font-bold text-white">
-              Playlists &amp; Xtream Connections
-            </h2>
-            <p className="text-xs text-slate-400">
-              Connect Xtream Codes API credentials or M3U/M3U8 playlists
-            </p>
+        {/* Compact Top Bar: Tabs + Close (X) */}
+        <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-[#090B10] px-4 py-2.5">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+            {[
+              { id: 'xtream' as ModalTab, label: 'Xtream Codes', icon: Server },
+              { id: 'm3u_url' as ModalTab, label: 'M3U URL', icon: Globe },
+              { id: 'm3u_file' as ModalTab, label: 'Upload / Paste M3U', icon: FileText },
+              {
+                id: 'manage' as ModalTab,
+                label: `Saved (${playlists.length})`,
+                icon: CheckCircle2,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setTab(item.id);
+                    setEditingPlaylistId(null);
+                    setConfirmDeleteId(null);
+                    setError(null);
+                    setStatusMessage(null);
+                  }}
+                  className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-[#121621] text-slate-300 hover:bg-[#191F2E]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-white/8 hover:text-white"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/10 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar border-b border-white/8 bg-[#090B10] px-6 py-2.5">
-          {[
-            { id: 'xtream' as ModalTab, label: 'Xtream Codes', icon: Server },
-            { id: 'm3u_url' as ModalTab, label: 'M3U URL', icon: Globe },
-            { id: 'm3u_file' as ModalTab, label: 'Upload / Paste M3U', icon: FileText },
-            {
-              id: 'manage' as ModalTab,
-              label: `Saved (${playlists.length})`,
-              icon: CheckCircle2,
-            },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setTab(item.id);
-                  setEditingPlaylistId(null);
-                  setError(null);
-                  setStatusMessage(null);
-                }}
-                className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-[#121621] text-slate-300 hover:bg-[#191F2E]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto px-5 pt-5 pb-16 sm:px-6 sm:pt-6 space-y-5">
           {error && (
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
               {error}
@@ -998,7 +951,7 @@ export function PlaylistModal({
                             {pl.name}
                           </h3>
                           {isActive && (
-                            <span className="text-xs font-semibold text-blue-400">
+                            <span className="inline-flex items-center rounded-md border border-blue-500/40 bg-blue-500/20 px-2 py-0.5 text-[11px] font-semibold text-blue-300">
                               Active
                             </span>
                           )}
@@ -1052,23 +1005,47 @@ export function PlaylistModal({
                             disabled={isRefreshing}
                             onClick={() => handleRefreshPlaylist(pl)}
                             aria-label="Refresh playlist"
-                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-[#161B28] text-slate-200 hover:bg-[#1E2436] disabled:opacity-50"
+                            title="Refresh / Sync playlist"
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/10 bg-[#161B28] px-3 text-xs font-medium text-slate-200 hover:bg-[#1E2436] disabled:opacity-50"
                           >
                             <RefreshCw
-                              className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`}
+                              className={`h-3.5 w-3.5 text-emerald-400 ${isRefreshing ? 'animate-spin' : ''}`}
                             />
+                            <span>Sync</span>
                           </button>
                         )}
-                        {playlists.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => onDeletePlaylist(pl.id)}
-                            aria-label="Delete playlist"
-                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-500/20 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
+                        {(pl.sourceType !== 'starter' || playlists.length > 1) &&
+                          (confirmDeleteId === pl.id ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeletePlaylist(pl.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="min-h-[36px] rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500"
+                              >
+                                Confirm Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[36px] rounded-lg border border-white/10 bg-[#161B28] px-2.5 text-xs font-medium text-slate-300 hover:bg-[#1E2436]"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(pl.id)}
+                              aria-label={`Delete ${pl.name}`}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/12 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/25"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          ))}
                       </div>
                     </div>
                   </div>

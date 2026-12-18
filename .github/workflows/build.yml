@@ -24,11 +24,26 @@ jobs:
           npm run build
       - name: Prepare Fiery iMStream Icon
         run: |
-          mkdir -p assets
-          if [ -f "icon.png" ]; then
-            node -e "const sharp = require('sharp'); sharp('icon.png').extract({ left: 140, top: 140, width: 744, height: 744 }).resize(1024, 1024).png().toFile('assets/icon.png').then(() => console.log('Fiery icon ready'));"
-          elif [ -f "public/icon.svg" ]; then
-            node -e "const sharp = require('sharp'); sharp('public/icon.svg').resize(1024, 1024).png().toFile('assets/icon.png');"
+          mkdir -p assets public
+          SRC=$(ls icon.* 2>/dev/null | head -n 1)
+          if [ -n "$SRC" ]; then
+            cp "$SRC" public/icon.png
+            node -e "
+              const sharp = require('sharp');
+              (async () => {
+                const img = sharp('$SRC');
+                const meta = await img.metadata();
+                const size = Math.min(meta.width, meta.height);
+                const pad = Math.round(size * 0.14);
+                const crop = size - pad * 2;
+                await sharp('$SRC')
+                  .extract({ left: pad, top: pad, width: crop, height: crop })
+                  .resize(1024, 1024)
+                  .png()
+                  .toFile('assets/icon.png');
+                console.log('Fiery icon cropped from', meta.width, 'x', meta.height);
+              })();
+            "
           fi
       - name: Create Config, Add Android, and Enable PiP
         run: |
@@ -49,7 +64,7 @@ jobs:
           }
           EOF
           npx cap add android
-          npx capacitor-assets generate --android || true
+          npx capacitor-assets generate --android --iconBackgroundColor '#090606' || true
           python3 -c '
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()

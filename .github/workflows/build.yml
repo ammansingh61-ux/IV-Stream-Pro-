@@ -25,7 +25,7 @@ jobs:
       - name: Prepare Fiery iMStream Icon
         run: |
           mkdir -p assets public
-          SRC=$(ls icon.* 2>/dev/null | head -n 1)
+          SRC=$(find . -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \) | head -n 1)
           if [ -n "$SRC" ]; then
             cp "$SRC" public/icon.png
             node -e "
@@ -41,11 +41,10 @@ jobs:
                   .resize(1024, 1024)
                   .png()
                   .toFile('assets/icon.png');
-                console.log('Fiery icon cropped from', meta.width, 'x', meta.height);
               })();
             "
           fi
-      - name: Create Config, Add Android, and Enable PiP
+      - name: Create Config, Add Android, and Native Hardware Volume
         run: |
           cat << 'EOF' > capacitor.config.json
           {
@@ -65,11 +64,54 @@ jobs:
           EOF
           npx cap add android
           npx capacitor-assets generate --android --iconBackgroundColor '#090606' || true
+          cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/SystemVolumePlugin.java
+          package com.imstream.mediaplayer;
+
+          import android.content.Context;
+          import android.media.AudioManager;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          @CapacitorPlugin(name = "SystemVolume")
+          public class SystemVolumePlugin extends Plugin {
+              @PluginMethod
+              public void getVolume(PluginCall call) {
+                  AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                  int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+                  int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                  int percent = Math.round((current * 100f) / max);
+                  JSObject ret = new JSObject();
+                  ret.put("level", percent);
+                  call.resolve(ret);
+              }
+
+              @PluginMethod
+              public void setVolume(PluginCall call) {
+                  int level = call.getInt("level", 50);
+                  AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                  int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                  int target = Math.round((Math.max(0, Math.min(100, level)) / 100f) * max);
+                  audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                  JSObject ret = new JSObject();
+                  ret.put("level", level);
+                  call.resolve(ret);
+              }
+          }
+          EOF
           python3 -c '
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()
           s = s.replace("android:exported=\"true\"", "android:exported=\"true\" android:supportsPictureInPicture=\"true\"", 1)
           open(p, "w").write(s)
+
+          m = "android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java"
+          ms = open(m).read()
+          if "registerPlugin" not in ms:
+              ms = ms.replace("super.onCreate(savedInstanceState);", "registerPlugin(SystemVolumePlugin.class);\n        super.onCreate(savedInstanceState);")
+              open(m, "w").write(ms)
           '
           npx cap sync
       - name: Build Debug APK

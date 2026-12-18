@@ -39,7 +39,8 @@ jobs:
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
           p = "android/app/src/main/AndroidManifest.xml"
           ms = open(p).read()
-          open(p, "w").write(ms.replace("android:launchMode=\"singleTask\"", "android:launchMode=\"singleTask\" android:supportsPictureInPicture=\"true\"", 1))
+          ms = ms.replace("android:launchMode=\"singleTask\"", "android:launchMode=\"singleTask\" android:supportsPictureInPicture=\"true\" android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\"", 1)
+          open(p, "w").write(ms)
           '
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
           package com.imstream.mediaplayer;
@@ -59,7 +60,7 @@ jobs:
           import androidx.core.view.*;
           import androidx.media3.common.MediaItem;
           import androidx.media3.datasource.DefaultHttpDataSource;
-          import androidx.media3.exoplayer.ExoPlayer;
+          import androidx.media3.exoplayer.*;
           import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
           import androidx.media3.ui.*;
           import com.getcapacitor.*;
@@ -78,7 +79,12 @@ jobs:
                       if (pv == null) { pv = new PlayerView(getContext()); pv.setUseController(false); pv.setBackgroundColor(Color.BLACK); p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP)); }
                       else { ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp); }
                       pv.setVisibility(View.VISIBLE);
-                      if (player == null) { DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setAllowCrossProtocolRedirects(true); player = new ExoPlayer.Builder(getContext()).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build(); pv.setPlayer(player); }
+                      if (player == null) {
+                          DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setAllowCrossProtocolRedirects(true);
+                          DefaultLoadControl lc = new DefaultLoadControl.Builder().setBufferDurationsMs(1500, 15000, 400, 800).build();
+                          player = new ExoPlayer.Builder(getContext()).setLoadControl(lc).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
+                          pv.setPlayer(player);
+                      }
                       player.setMediaItem(MediaItem.fromUri(u)); player.prepare(); player.setPlayWhenReady(true); c.resolve();
                   });
               }
@@ -86,7 +92,11 @@ jobs:
                   boolean port = c.getBoolean("isPortrait", true);
                   getActivity().runOnUiThread(() -> { if (pv != null) { ViewGroup p = (ViewGroup) pv.getParent(); int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels; ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT; pv.setLayoutParams(lp); } c.resolve(); });
               }
-              @PluginMethod public void seekTo(PluginCall c) { long pos = c.getLong("positionMs", 0L); getActivity().runOnUiThread(() -> { if (player != null) player.seekTo(pos); c.resolve(); }); }
+              @PluginMethod public void seekTo(PluginCall c) {
+                  Double d = c.getDouble("positionMs"); if (d == null) d = c.getDouble("position");
+                  long pos = d != null ? d.longValue() : 0L;
+                  getActivity().runOnUiThread(() -> { if (player != null) player.seekTo(pos); c.resolve(); });
+              }
               @PluginMethod public void getPosition(PluginCall c) { getActivity().runOnUiThread(() -> { c.resolve(new JSObject().put("positionMs", player != null ? player.getCurrentPosition() : 0L).put("durationMs", player != null && player.getDuration() > 0 ? player.getDuration() : 0L)); }); }
               @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
               @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.pause(); c.resolve(); }); }
@@ -108,3 +118,4 @@ jobs:
         with:
           name: iMStream-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+

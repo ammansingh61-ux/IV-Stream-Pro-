@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { StatusBar } from '@capacitor/status-bar';
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import muxjs from 'mux.js';
@@ -2153,6 +2154,17 @@ export function VideoPlayerModal({
   }, [clearLoadingState, errorMsg, loading]);
 
   useEffect(() => {
+    if (Capacitor.isNativePlatform()) {
+      StatusBar.hide().catch(() => {});
+    }
+    return () => {
+      if (Capacitor.isNativePlatform()) {
+        StatusBar.show().catch(() => {});
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     revealHud();
     void getNativeMediaVolume(videoRef.current).then((vol) => {
       setVolumeLevel(vol);
@@ -3340,6 +3352,51 @@ export function VideoPlayerModal({
                 }`}
               >
                 AUTO
+              </button>
+            </div>
+
+            {/* Right Side: Vertical Volume Pill Slider with Mute Toggle / Percentage */}
+            <div
+              data-player-ui="true"
+              onClick={(e) => e.stopPropagation()}
+              className={`absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2 py-3 backdrop-blur-md transition-opacity duration-200 ${
+                barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              {volumeLevel === 0 || isMuted ? (
+                <VolumeX className="h-4 w-4 text-rose-400" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-blue-400" />
+              )}
+              <div
+                role="slider"
+                tabIndex={0}
+                aria-label="Media Volume"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(volumeLevel * 100)}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
+                  applyVolumeChange(Math.max(0, Math.min(1, ratio)));
+                  revealHud();
+                }}
+                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20"
+              >
+                <div
+                  className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-blue-600 to-cyan-400"
+                  style={{ height: `${Math.round(volumeLevel * 100)}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  applyVolumeChange(volumeLevel > 0 ? 0 : 1);
+                  revealHud();
+                }}
+                className="rounded-md bg-white/15 px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase text-slate-200 hover:bg-white/25"
+              >
+                {Math.round(volumeLevel * 100)}%
               </button>
             </div>
 

@@ -17,200 +17,131 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - name: Install dependencies and Capacitor
+      - name: Install and Build Web
         run: |
           npm install --legacy-peer-deps
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets sharp --legacy-peer-deps
           npm run build
-      - name: Prepare Fiery iMStream Icon
+      - name: Prepare Icon and Android Project
         run: |
           mkdir -p assets public
-          SRC=$(find . -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \) | head -n 1)
-          echo "Using icon source: $SRC"
+          SRC=$(find . -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
           if [ -n "$SRC" ]; then
             cp "$SRC" public/icon.png
-            node -e "
-              const sharp = require('sharp');
-              (async () => {
-                const img = sharp('$SRC');
-                const meta = await img.metadata();
-                const size = Math.min(meta.width, meta.height);
-                const pad = Math.round(size * 0.14);
-                const crop = size - pad * 2;
-                await sharp('$SRC')
-                  .extract({ left: pad, top: pad, width: crop, height: crop })
-                  .resize(1024, 1024)
-                  .png()
-                  .toFile('assets/icon-only.png');
-                await sharp('assets/icon-only.png').toFile('assets/icon-foreground.png');
-                await sharp({ create: { width: 1024, height: 1024, channels: 4, background: '#090606' } })
-                  .png()
-                  .toFile('assets/icon-background.png');
-                console.log('Generated all Capacitor icon assets!');
-              })();
-            "
+            node -e "const s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=Math.round(z*0.14);await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toFile('assets/icon-only.png');await s('assets/icon-only.png').toFile('assets/icon-foreground.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');})();"
           fi
-      - name: Create Config, Add Android, and Native ExoPlayer Plugin
-        run: |
-          cat << 'EOF' > capacitor.config.json
-          {
-            "appId": "com.imstream.mediaplayer",
-            "appName": "iMStream",
-            "webDir": "dist",
-            "server": {
-              "androidScheme": "http",
-              "cleartext": true
-            },
-            "plugins": {
-              "CapacitorHttp": {
-                "enabled": true
-              }
-            }
-          }
-          EOF
+          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
-          npx capacitor-assets generate --android
-          cat << 'EOF' > android/app/build.gradle
-          apply plugin: 'com.android.application'
+          npx capacitor-assets generate --android || true
+      - name: Add Native ExoPlayer and Volume Bridge
+        run: |
+          python3 -c '
+          g = open("android/app/build.gradle").read()
+          deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"androidx.media3:media3-ui:1.4.1\""
+          open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
 
-          android {
-              namespace "com.imstream.mediaplayer"
-              compileSdk rootProject.ext.compileSdkVersion
-              defaultConfig {
-                  applicationId "com.imstream.mediaplayer"
-                  minSdkVersion rootProject.ext.minSdkVersion
-                  targetSdkVersion rootProject.ext.targetSdkVersion
-                  versionCode 1
-                  versionName "1.0"
-              }
-              buildTypes {
-                  release {
-                      minifyEnabled false
-                      proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-                  }
-              }
-          }
+          p = "android/app/src/main/AndroidManifest.xml"
+          open(p, "w").write(open(p).read().replace("android:exported=\"true\"", "android:exported=\"true\" android:supportsPictureInPicture=\"true\"", 1))
 
-          repositories {
-              flatDir {
-                  dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
-              }
-          }
-
-          dependencies {
-              implementation fileTree(include: ['*.jar'], dir: 'libs')
-              implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
-              implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
-              implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
-              implementation project(':capacitor-android')
-              implementation "androidx.media3:media3-exoplayer:1.4.1"
-              implementation "androidx.media3:media3-exoplayer-hls:1.4.1"
-              implementation "androidx.media3:media3-ui:1.4.1"
-              implementation "androidx.media3:media3-datasource-okhttp:1.4.1"
-          }
-
-          apply from: 'capacitor.build.gradle'
-          EOF
+          m = "android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java"
+          open(m, "w").write(open(m).read().replace("super.onCreate(savedInstanceState);", "registerPlugin(NativePlayerPlugin.class);\n        super.onCreate(savedInstanceState);"))
+          '
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
           package com.imstream.mediaplayer;
-
           import android.content.Context;
           import android.graphics.Color;
           import android.media.AudioManager;
-          import android.view.Gravity;
-          import android.view.View;
-          import android.view.ViewGroup;
+          import android.view.*;
           import android.widget.FrameLayout;
-          import androidx.core.view.WindowCompat;
-          import androidx.core.view.WindowInsetsCompat;
-          import androidx.core.view.WindowInsetsControllerCompat;
+          import androidx.core.view.*;
           import androidx.media3.common.MediaItem;
           import androidx.media3.datasource.DefaultHttpDataSource;
           import androidx.media3.exoplayer.ExoPlayer;
           import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
-          import androidx.media3.ui.AspectRatioFrameLayout;
-          import androidx.media3.ui.PlayerView;
-          import com.getcapacitor.JSObject;
-          import com.getcapacitor.Plugin;
-          import com.getcapacitor.PluginCall;
-          import com.getcapacitor.PluginMethod;
+          import androidx.media3.ui.*;
+          import com.getcapacitor.*;
           import com.getcapacitor.annotation.CapacitorPlugin;
 
           @CapacitorPlugin(name = "NativePlayer")
           public class NativePlayerPlugin extends Plugin {
               private ExoPlayer player;
-              private PlayerView playerView;
-
-              @PluginMethod
-              public void play(PluginCall call) {
-                  String url = call.getString("url");
-                  boolean isPortrait = call.getBoolean("isPortrait", true);
-                  if (url == null) { call.reject("Missing url"); return; }
+              private PlayerView pv;
+              @PluginMethod public void play(PluginCall c) {
+                  String u = c.getString("url");
+                  boolean port = c.getBoolean("isPortrait", true);
+                  if (u == null) { c.reject("no url"); return; }
                   getActivity().runOnUiThread(() -> {
-                      try {
-                          View webView = getBridge().getWebView();
-                          webView.setBackgroundColor(Color.TRANSPARENT);
-                          ViewGroup parent = (ViewGroup) webView.getParent();
-                          int width = parent.getWidth() > 0 ? parent.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
-                          int height = isPortrait ? Math.round(width * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
-                          if (playerView == null) {
-                              playerView = new PlayerView(getContext());
-                              playerView.setUseController(false);
-                              playerView.setBackgroundColor(Color.BLACK);
-                              FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                                  ViewGroup.LayoutParams.MATCH_PARENT, height, Gravity.TOP);
-                              parent.addView(playerView, 0, params);
-                          } else {
-                              FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) playerView.getLayoutParams();
-                              params.height = height;
-                              playerView.setLayoutParams(params);
-                          }
-                          playerView.setVisibility(View.VISIBLE);
-                          if (player == null) {
-                              DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                                  .setUserAgent("VLC/3.0.18 LibVLC/3.0.18")
-                                  .setAllowCrossProtocolRedirects(true)
-                                  .setConnectTimeoutMs(10000)
-                                  .setReadTimeoutMs(15000);
-                              player = new ExoPlayer.Builder(getContext())
-                                  .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
-                                  .build();
-                              playerView.setPlayer(player);
-                          }
-                          player.setMediaItem(MediaItem.fromUri(url));
-                          player.prepare();
-                          player.setPlayWhenReady(true);
-                          call.resolve();
-                      } catch (Exception e) {
-                          call.reject(e.getMessage());
+                      View w = getBridge().getWebView();
+                      w.setBackgroundColor(Color.TRANSPARENT);
+                      ViewGroup p = (ViewGroup) w.getParent();
+                      int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
+                      int h = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
+                      if (pv == null) {
+                          pv = new PlayerView(getContext());
+                          pv.setUseController(false);
+                          pv.setBackgroundColor(Color.BLACK);
+                          p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP));
+                      } else {
+                          ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp);
                       }
-                  });
-              }
-
-              @PluginMethod
-              public void setPortrait(PluginCall call) {
-                  boolean isPortrait = call.getBoolean("isPortrait", true);
-                  getActivity().runOnUiThread(() -> {
-                      if (playerView != null) {
-                          ViewGroup parent = (ViewGroup) playerView.getParent();
-                          int width = parent.getWidth() > 0 ? parent.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
-                          FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) playerView.getLayoutParams();
-                          params.height = isPortrait ? Math.round(width * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
-                          playerView.setLayoutParams(params);
+                      pv.setVisibility(View.VISIBLE);
+                      if (player == null) {
+                          DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setAllowCrossProtocolRedirects(true);
+                          player = new ExoPlayer.Builder(getContext()).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
+                          pv.setPlayer(player);
                       }
-                      call.resolve();
+                      player.setMediaItem(MediaItem.fromUri(u)); player.prepare(); player.setPlayWhenReady(true); c.resolve();
                   });
               }
-
-              @PluginMethod
-              public void stop(PluginCall call) {
+              @PluginMethod public void setPortrait(PluginCall c) {
+                  boolean port = c.getBoolean("isPortrait", true);
                   getActivity().runOnUiThread(() -> {
-                      if (player != null) { player.stop(); }
-                      if (playerView != null) { playerView.setVisibility(View.GONE); }
-                      call.resolve();
+                      if (pv != null) {
+                          ViewGroup p = (ViewGroup) pv.getParent();
+                          int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
+                          ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT; pv.setLayoutParams(lp);
+                      }
+                      c.resolve();
                   });
               }
-
-              @PluginMethod
-              public void pause(PluginCall call) {
+              @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
+              @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.pause(); c.resolve(); }); }
+              @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.play(); c.resolve(); }); }
+              @PluginMethod public void setResizeMode(PluginCall c) {
+                  String m = c.getString("mode", "fit");
                   getActivity().runOnUiThread(() -> {
+                      if (pv != null) pv.setResizeMode("fill".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : "stretch".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT);
+                      c.resolve();
+                  });
+              }
+              @PluginMethod public void getVolume(PluginCall c) {
+                  AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                  c.resolve(new JSObject().put("level", Math.round((a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC))));
+              }
+              @PluginMethod public void setVolume(PluginCall c) {
+                  int l = c.getInt("level", 50);
+                  AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                  a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round((Math.max(0, Math.min(100, l)) / 100f) * a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), AudioManager.FLAG_SHOW_UI);
+                  c.resolve(new JSObject().put("level", l));
+              }
+              @PluginMethod public void setImmersive(PluginCall c) {
+                  boolean en = c.getBoolean("enabled", true);
+                  getActivity().runOnUiThread(() -> {
+                      WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(getActivity().getWindow(), getActivity().getWindow().getDecorView());
+                      if (ic != null) { if (en) { ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); ic.hide(WindowInsetsCompat.Type.systemBars()); } else ic.show(WindowInsetsCompat.Type.systemBars()); }
+                      c.resolve();
+                  });
+              }
+          }
+          EOF
+          npx cap sync
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: iMStream-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk

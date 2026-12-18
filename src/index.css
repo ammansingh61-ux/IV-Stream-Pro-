@@ -25,6 +25,14 @@
   }
 }
 
+html.player-active,
+body.player-active,
+.player-active #root,
+.player-active .app-shell {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

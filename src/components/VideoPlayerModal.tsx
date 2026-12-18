@@ -572,6 +572,8 @@ export function VideoPlayerModal({
 
 
   useEffect(() => {
+    document.documentElement.classList.add('player-active');
+    document.body.classList.add('player-active');
     if (Capacitor.isNativePlatform()) {
       StatusBar.hide().catch(() => {});
       const fetchInitialVolume = async () => {
@@ -600,6 +602,8 @@ export function VideoPlayerModal({
       void fetchInitialVolume();
     }
     return () => {
+      document.documentElement.classList.remove('player-active');
+      document.body.classList.remove('player-active');
       if (Capacitor.isNativePlatform()) {
         StatusBar.show().catch(() => {});
         void ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
@@ -2812,10 +2816,7 @@ export function VideoPlayerModal({
     if (g.zone === 'left') {
       const nextBrightness = Math.max(0.2, Math.min(1, g.initialValue + deltaRatio));
       applyBrightnessChange(nextBrightness);
-      setGestureHud({
-        type: 'brightness',
-        percent: Math.round(nextBrightness * 100),
-      });
+      revealHud();
     } else if (g.zone === 'right') {
       const nextVol = Math.max(0, Math.min(1, g.initialValue + deltaRatio));
       applyVolumeChange(nextVol);
@@ -2968,23 +2969,6 @@ export function VideoPlayerModal({
         </div>
       )}
 
-      {/* Vertical Brightness Swipe Gesture HUD (Right-side Volume uses Single Dedicated Pill Slider) */}
-      {gestureHud && gestureHud.type === 'brightness' && (
-        <div
-          className="pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 left-4 sm:left-10 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/80 px-3 py-3.5 shadow-2xl backdrop-blur-md"
-        >
-          <Sun className="h-4 w-4 text-amber-300" />
-          <div className="relative h-24 sm:h-32 w-1.5 overflow-hidden rounded-full bg-white/20">
-            <div
-              className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-amber-500 to-amber-300"
-              style={{ height: `${gestureHud.percent}%` }}
-            />
-          </div>
-          <span className="font-mono text-[11px] font-bold tabular-nums text-white">
-            {gestureHud.percent}%
-          </span>
-        </div>
-      )}
 
       {/* Toast Notification */}
       {playerToast && (
@@ -3018,10 +3002,10 @@ export function VideoPlayerModal({
   return (
     <div
       ref={containerRef}
-      className={`fixed inset-0 z-50 flex flex-col text-white select-none ${
+      className={`fixed inset-0 z-40 flex flex-col text-white select-none ${
         Capacitor.isNativePlatform() && !multiViewOpen
           ? 'bg-transparent'
-          : isPortraitLayout ? 'bg-[#090B10]' : 'bg-[#09090b]'
+          : isPortraitLayout ? 'bg-[#09090b]' : 'bg-[#09090b]'
       }`}
       role="dialog"
       aria-modal="true"
@@ -3035,11 +3019,6 @@ export function VideoPlayerModal({
         className="hidden"
       />
 
-      {/* Native top status-bar safe area spacer in Portrait mode */}
-      {isPortraitLayout && Capacitor.isNativePlatform() && (
-        <div className="h-10 shrink-0 bg-[#09090b]" />
-      )}
-
       {/* Video Stage (16:9 top box in Portrait, Fullscreen in Landscape, 2x2 Grid in MultiView) */}
       <div
         className={
@@ -3048,7 +3027,7 @@ export function VideoPlayerModal({
                 Capacitor.isNativePlatform() ? 'pt-10' : 'pt-1'
               }`
             : isPortraitLayout
-              ? `relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden touch-none ${
+              ? `relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden touch-none mt-8 ${
                   Capacitor.isNativePlatform() && !multiViewOpen ? 'bg-transparent' : 'bg-[#09090b]'
                 }`
               : `relative flex-1 flex items-center justify-center overflow-hidden touch-none ${
@@ -3385,19 +3364,21 @@ export function VideoPlayerModal({
           <div
             data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
-            className={`absolute top-0 inset-x-0 z-30 flex items-center justify-between px-3 pt-2.5 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-opacity duration-200 ${
-              barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-            }`}
+            className="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-3 pt-2 pb-6 bg-gradient-to-b from-black/70 via-black/30 to-transparent pointer-events-auto"
           >
             <button
               type="button"
               onClick={stopPlayback}
               aria-label="Back"
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 backdrop-blur-sm shadow-md transition-transform active:scale-95"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
-            <div className="flex items-center gap-1.5">
+            <div
+              className={`flex items-center gap-1.5 transition-opacity duration-200 ${
+                barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}
+            >
               {item.type === 'live' && !catchupOverrideUrl && (
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[11px] font-bold text-rose-400">
                   <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
@@ -3408,7 +3389,7 @@ export function VideoPlayerModal({
                 type="button"
                 onClick={() => openTracksDialog('video')}
                 aria-label="Player Settings"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/70"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 backdrop-blur-sm"
               >
                 <Settings className="h-4 w-4" />
               </button>
@@ -4067,7 +4048,7 @@ export function VideoPlayerModal({
 
       {/* PORTRAIT MODE SPLIT-VIEW: Control Toolbar + Channel/Movie Info + Live EPG Schedule */}
       {isPortraitLayout && !multiViewOpen && (
-        <div className="flex-1 min-h-0 flex flex-col bg-[#090B10]">
+        <div className="flex-1 min-h-0 flex flex-col bg-[#09090b]">
           {/* VOD Seek Bar or Live Timeshift Bar */}
           {canSeekVod && (
             <div className="border-b border-white/8 bg-[#0D1017] px-4 pt-2.5 pb-2 space-y-1">
@@ -4253,7 +4234,7 @@ export function VideoPlayerModal({
           </div>
 
           {/* Scrollable Channel / Movie Identity + Current Program + Live EPG List */}
-          <div className={`flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-[#090B10] ${Capacitor.isNativePlatform() ? 'pb-24' : 'pb-10'}`}>
+          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-[#09090b] pb-24">
             {/* Channel / Movie Header Card */}
             <div className="flex items-start gap-3.5 rounded-2xl border border-white/8 bg-[#11151F] p-3.5">
               <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#171C28]">

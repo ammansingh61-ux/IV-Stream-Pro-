@@ -47,14 +47,14 @@ export function HeaderBar({
         >
           <img
             src="/icon.png"
-            alt="iMStream logo"
+            alt="iMStream"
             onError={(e) => {
               if (!e.currentTarget.dataset.fallback) {
                 e.currentTarget.dataset.fallback = '1';
                 e.currentTarget.src = '/icon.svg';
               }
             }}
-            className="h-9 w-9 rounded-lg object-cover shrink-0"
+            className="w-8 h-8 rounded-lg object-cover shrink-0"
           />
           <span>
             iM<span className="text-sky-400">Stream</span>

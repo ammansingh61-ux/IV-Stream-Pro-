@@ -1451,21 +1451,41 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (playingState) {
+      document.documentElement.classList.add('player-active');
+      document.body.classList.add('player-active');
+    } else {
+      document.documentElement.classList.remove('player-active');
+      document.body.classList.remove('player-active');
+    }
+    return () => {
+      document.documentElement.classList.remove('player-active');
+      document.body.classList.remove('player-active');
+    };
+  }, [playingState]);
+
   return (
-    <div className="min-h-screen bg-[#06070A] text-slate-100">
-      <HeaderBar
-        activeTab={activeTab}
-        onSelectTab={(tab) => handleNavigateTab(tab)}
-        activePlaylist={activePlaylist}
-        playlists={playlists}
-        onSwitchPlaylist={(id) => {
-          setActivePlaylistId(id);
-          setSelectedCategoryId('all');
-        }}
-        onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
-        onOpenSearch={() => setSearchOpen(true)}
-        onOpenSettings={() => setAppMenuOpen(true)}
-      />
+    <div
+      className={`min-h-screen app-shell ${
+        playingState ? 'bg-transparent' : 'bg-[#06070A]'
+      } text-slate-100`}
+    >
+      {!playingState && (
+        <HeaderBar
+          activeTab={activeTab}
+          onSelectTab={(tab) => handleNavigateTab(tab)}
+          activePlaylist={activePlaylist}
+          playlists={playlists}
+          onSwitchPlaylist={(id) => {
+            setActivePlaylistId(id);
+            setSelectedCategoryId('all');
+          }}
+          onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+          onOpenSearch={() => setSearchOpen(true)}
+          onOpenSettings={() => setAppMenuOpen(true)}
+        />
+      )}
 
       {syncStatus && (
         <div
@@ -1630,10 +1650,12 @@ export default function App() {
         </div>
       )}
 
-      <MobileBottomNav
-        activeTab={activeTab}
-        onSelectTab={(tab) => handleNavigateTab(tab)}
-      />
+      {!playingState && (
+        <MobileBottomNav
+          activeTab={activeTab}
+          onSelectTab={(tab) => handleNavigateTab(tab)}
+        />
+      )}
 
       {appMenuOpen && (
         <AppMenuModal

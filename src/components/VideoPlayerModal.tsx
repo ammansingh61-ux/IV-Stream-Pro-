@@ -489,6 +489,14 @@ export function VideoPlayerModal({
   const waitingTimerRef = useRef<number | null>(null);
   const aspectBadgeTimerRef = useRef<number | null>(null);
   const gestureHudTimerRef = useRef<number | null>(null);
+  const isSeekingRef = useRef(false);
+  const seekUnlockTimerRef = useRef<number | null>(null);
+  const seekCommitTimerRef = useRef<number | null>(null);
+  const currentTimeRef = useRef(0);
+  const durationRef = useRef(0);
+  const isPortraitRef = useRef(false);
+  const brightnessPillPointerIdRef = useRef<number | null>(null);
+  const volumePillPointerIdRef = useRef<number | null>(null);
   const hasPlaybackStartedRef = useRef(false);
   const lastProgressTimeRef = useRef(0);
   const lastDecodedFramesRef = useRef(0);
@@ -949,6 +957,21 @@ export function VideoPlayerModal({
 
   // Attach primary (Shaka) / secondary (Remux/HLS.js/MPEGTS) playback engine
   useEffect(() => {
+    // On Android native (single-player mode), ExoPlayer NativePlayer is the sole playback engine.
+    // Never initialize HTML5 <video>, hls.js, mpegts.js, or Shaka in the background.
+    if (Capacitor.isNativePlatform() && !multiViewOpen) {
+      void cleanupEngines();
+      const v = videoRef.current;
+      if (v) {
+        try {
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+        } catch {}
+      }
+      return;
+    }
+
     const video = videoRef.current;
     const targetUrl = catchupOverrideUrl || item.streamUrl;
     if (!video || !targetUrl) return;
@@ -1581,6 +1604,7 @@ export function VideoPlayerModal({
     item.id,
     item.streamUrl,
     item.type,
+    multiViewOpen,
     retryToken,
     selectedTranscodeAudioIdx,
     settings.bufferMode,
@@ -1601,6 +1625,88 @@ export function VideoPlayerModal({
   const effectiveDurationSec =
     streamMode === 'transcode' && transcodeDuration > 0 ? transcodeDuration : duration;
 
+  currentTimeRef.current = currentTime;
+  durationRef.current = duration;
+
+  const lockSeekingWindow = useCallback((unlockDelayMs = 1000) => {
+    isSeekingRef.current = true;
+    if (seekUnlockTimerRef.current) {
+      window.clearTimeout(seekUnlockTimerRef.current);
+    }
+    seekUnlockTimerRef.current = window.setTimeout(() => {
+      isSeekingRef.current = false;
+      seekUnlockTimerRef.current = null;
+    }, unlockDelayMs);
+  }, []);
+
+  const performSeekTo = useCallback(
+    async (targetSeconds: number) => {
+      if (item.type === 'live') return;
+
+      const maxDur =
+        streamMode === 'transcode' && transcodeDuration > 0
+          ? transcodeDuration
+          : durationRef.current > 0
+            ? durationRef.current
+            : videoRef.current && Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+              ? videoRef.current.duration
+              : Infinity;
+
+      const clampedTarget = Math.max(0, Math.min(maxDur, targetSeconds));
+      lockSeekingWindow(1500);
+
+      if (Capacitor.isNativePlatform() && !multiViewOpen) {
+        setCurrentTime(clampedTarget);
+        currentTimeRef.current = clampedTarget;
+        try {
+          if (NativePlayer && typeof NativePlayer.seekTo === 'function') {
+            await NativePlayer.seekTo({ positionMs: Math.floor(clampedTarget * 1000) });
+          }
+        } catch {}
+        lockSeekingWindow(950);
+        return;
+      }
+
+      if (streamMode === 'transcode') {
+        setTranscodeStartSec(Math.floor(clampedTarget));
+        setCurrentTime(0);
+        currentTimeRef.current = 0;
+        lockSeekingWindow(800);
+        return;
+      }
+
+      const video = videoRef.current;
+      if (video) {
+        video.currentTime = clampedTarget;
+      }
+      setCurrentTime(clampedTarget);
+      currentTimeRef.current = clampedTarget;
+      lockSeekingWindow(600);
+    },
+    [item.type, lockSeekingWindow, multiViewOpen, streamMode, transcodeDuration]
+  );
+
+  const scheduleSeekCommit = useCallback(
+    (targetSeconds: number, immediate = false) => {
+      isSeekingRef.current = true;
+      if (seekCommitTimerRef.current) {
+        window.clearTimeout(seekCommitTimerRef.current);
+        seekCommitTimerRef.current = null;
+      }
+      if (immediate) {
+        void performSeekTo(targetSeconds);
+      } else {
+        setCurrentTime(targetSeconds);
+        currentTimeRef.current = targetSeconds;
+        seekCommitTimerRef.current = window.setTimeout(() => {
+          seekCommitTimerRef.current = null;
+          void performSeekTo(targetSeconds);
+        }, 120);
+      }
+    },
+    [performSeekTo]
+  );
+
   const activeSubtitleText = useMemo(() => {
     if (subCues.length === 0) return '';
     const lookupSec = effectivePlaybackSec - subOffsetSec;
@@ -1619,6 +1725,8 @@ export function VideoPlayerModal({
         setIsPlaying(true);
         try { if (NativePlayer?.resume) void NativePlayer.resume(); } catch {}
       }
+      revealHud();
+      return;
     }
     const video = videoRef.current;
     if (!video) return;
@@ -1633,15 +1741,21 @@ export function VideoPlayerModal({
   }, [isPlaying, multiViewOpen, revealHud]);
 
   const stopPlayback = useCallback(() => {
+    if (seekUnlockTimerRef.current) window.clearTimeout(seekUnlockTimerRef.current);
+    if (seekCommitTimerRef.current) window.clearTimeout(seekCommitTimerRef.current);
     const video = videoRef.current;
-    if (video && item.type !== 'live') {
-      const effectivePos =
-        streamMode === 'transcode' ? transcodeStartSec + video.currentTime : video.currentTime;
-      const effectiveDur =
-        streamMode === 'transcode' && transcodeDuration > 0
-          ? transcodeDuration
-          : video.duration || 0;
-      onProgressUpdate(item, effectivePos, effectiveDur, episodeLabel);
+    if (item.type !== 'live') {
+      if (Capacitor.isNativePlatform() && !multiViewOpen) {
+        onProgressUpdate(item, currentTimeRef.current, durationRef.current, episodeLabel);
+      } else if (video) {
+        const effectivePos =
+          streamMode === 'transcode' ? transcodeStartSec + video.currentTime : video.currentTime;
+        const effectiveDur =
+          streamMode === 'transcode' && transcodeDuration > 0
+            ? transcodeDuration
+            : video.duration || 0;
+        onProgressUpdate(item, effectivePos, effectiveDur, episodeLabel);
+      }
     }
     if (video) {
       userPausedRef.current = true;
@@ -1668,6 +1782,7 @@ export function VideoPlayerModal({
     cleanupEngines,
     episodeLabel,
     item,
+    multiViewOpen,
     onClose,
     onProgressUpdate,
     streamMode,
@@ -1677,29 +1792,26 @@ export function VideoPlayerModal({
 
   const seekBy = useCallback(
     (deltaSec: number) => {
-      const video = videoRef.current;
-      if (!video || item.type === 'live') return;
+      if (item.type === 'live') return;
 
-      if (streamMode === 'transcode') {
-        const currentAbs = transcodeStartSec + (video.currentTime || 0);
-        const maxDur = transcodeDuration > 0 ? transcodeDuration : currentAbs + Math.max(deltaSec, 0);
-        const next = Math.max(0, Math.min(maxDur, Math.floor(currentAbs + deltaSec)));
-        setTranscodeStartSec(next);
-        setCurrentTime(0);
-      } else {
-        const maxDur =
-          Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
-        const next = Math.max(0, Math.min(maxDur, video.currentTime + deltaSec));
-        video.currentTime = next;
-        setCurrentTime(next);
-        if (Capacitor.isNativePlatform() && !multiViewOpen) {
-          try {
-            if (NativePlayer && typeof NativePlayer.seekTo === 'function') {
-              void NativePlayer.seekTo({ position: Math.round(next) });
-            }
-          } catch {}
-        }
-      }
+      const baseSec =
+        Capacitor.isNativePlatform() && !multiViewOpen
+          ? currentTimeRef.current
+          : streamMode === 'transcode'
+            ? transcodeStartSec + (videoRef.current?.currentTime || 0)
+            : videoRef.current?.currentTime ?? currentTimeRef.current;
+
+      const maxDur =
+        streamMode === 'transcode' && transcodeDuration > 0
+          ? transcodeDuration
+          : durationRef.current > 0
+            ? durationRef.current
+            : videoRef.current && Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+              ? videoRef.current.duration
+              : Math.max(0, baseSec + Math.max(deltaSec, 0));
+
+      const next = Math.max(0, Math.min(maxDur, baseSec + deltaSec));
+      void performSeekTo(next);
 
       setSeekFlash({
         label: deltaSec < 0 ? `${deltaSec}s` : `+${deltaSec}s`,
@@ -1708,15 +1820,26 @@ export function VideoPlayerModal({
       if (seekFlashTimerRef.current) window.clearTimeout(seekFlashTimerRef.current);
       seekFlashTimerRef.current = window.setTimeout(() => setSeekFlash(null), 650);
     },
-    [item.type, streamMode, transcodeDuration, transcodeStartSec]
+    [item.type, multiViewOpen, performSeekTo, streamMode, transcodeDuration, transcodeStartSec]
   );
 
   const toggleMute = useCallback(() => {
+    if (Capacitor.isNativePlatform() && !multiViewOpen) {
+      const nextMuted = !isMuted;
+      setIsMuted(nextMuted);
+      const targetPct = nextMuted ? 0 : Math.max(10, Math.round(volumeLevel * 100));
+      try {
+        if (NativePlayer && typeof NativePlayer.setVolume === 'function') {
+          void NativePlayer.setVolume({ level: targetPct });
+        }
+      } catch {}
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
     video.muted = !video.muted;
     setIsMuted(video.muted);
-  }, []);
+  }, [isMuted, multiViewOpen, volumeLevel]);
 
   const toggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
@@ -1951,6 +2074,13 @@ export function VideoPlayerModal({
       setSubCues([]);
       setActiveCustomSubId(null);
       setActiveCustomSubLabel(null);
+      if (Capacitor.isNativePlatform() && !multiViewOpen) {
+        try {
+          if (NativePlayer && typeof NativePlayer.setSubtitleTrack === 'function') {
+            void NativePlayer.setSubtitleTrack({ index: -1 });
+          }
+        } catch {}
+      }
       if (shakaRef.current) {
         shakaRef.current.selectTextTrack(null);
       }
@@ -1966,7 +2096,14 @@ export function VideoPlayerModal({
     } else if (choice === 'auto') {
       if (playerSubTracks.length > 0) {
         const first = playerSubTracks[0];
-        if (first.source === 'shaka' && shakaRef.current && first.rawShakaTrack) {
+        if (first.source === 'native' && Capacitor.isNativePlatform() && !multiViewOpen) {
+          try {
+            if (NativePlayer && typeof NativePlayer.setSubtitleTrack === 'function') {
+              void NativePlayer.setSubtitleTrack({ index: first.id });
+            }
+          } catch {}
+          setActivePlayerSub(first.id);
+        } else if (first.source === 'shaka' && shakaRef.current && first.rawShakaTrack) {
           shakaRef.current.selectTextTrack(first.rawShakaTrack);
           setActivePlayerSub(first.id);
         } else if (first.source === 'hls' && hlsRef.current) {
@@ -2004,7 +2141,14 @@ export function VideoPlayerModal({
       setActiveCustomSubId(null);
     } else if (choice.startsWith('native:')) {
       const subIdx = Number(choice.slice(7));
-      if (video?.textTracks) {
+      if (Capacitor.isNativePlatform() && !multiViewOpen) {
+        try {
+          if (NativePlayer && typeof NativePlayer.setSubtitleTrack === 'function') {
+            void NativePlayer.setSubtitleTrack({ index: subIdx });
+          }
+        } catch {}
+        setActivePlayerSub(subIdx);
+      } else if (video?.textTracks) {
         for (let i = 0; i < video.textTracks.length; i++) {
           video.textTracks[i].mode = i === subIdx ? 'showing' : 'disabled';
         }
@@ -2477,7 +2621,9 @@ export function VideoPlayerModal({
         if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
           await NativePlayer.setImmersive({ enabled: true });
         }
-        if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
+        if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
+          await NativePlayer.setPortrait({ isPortrait: false });
+        } else if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
           await NativePlayer.updateLayout({
             isPortrait: false,
             width: window.innerWidth,
@@ -2505,7 +2651,9 @@ export function VideoPlayerModal({
         if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
           await NativePlayer.setImmersive({ enabled: false });
         }
-        if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
+        if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
+          await NativePlayer.setPortrait({ isPortrait: true });
+        } else if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
           const h = Math.round((window.innerWidth * 9) / 16);
           await NativePlayer.updateLayout({
             isPortrait: true,
@@ -2595,30 +2743,72 @@ export function VideoPlayerModal({
     viewportSize.height > viewportSize.width &&
     viewportSize.width < 900;
 
-  // Native ExoPlayer lifecycle bridge for instant playback on Android (Zero Buffering on Live TV, Series & Movies)
+  isPortraitRef.current = isPortraitLayout;
+
+  // Native ExoPlayer lifecycle bridge for instant playback on Android (NEVER restart on orientation changes)
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || multiViewOpen) return;
 
     const rawDirectUrl =
       item.type === 'live' && playlist.serverUrl && playlist.username && playlist.password && item.streamId
-        ? `${playlist.serverUrl.replace(/\/+$/, '')}/live/${playlist.username}/${playlist.password}/${item.streamId}.ts`
+        ? `${playlist.serverUrl.replace(/\/+$/, '')}/live/${encodeURIComponent(playlist.username)}/${encodeURIComponent(playlist.password)}/${item.streamId}.ts`
         : (catchupOverrideUrl || item.streamUrl);
 
+    activeRawUrlRef.current = rawDirectUrl;
     const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
     const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
-    const boxHeight = isPortraitLayout ? Math.round((screenW * 9) / 16) : screenH;
+    const initPortrait = isPortraitRef.current;
+    const boxHeight = initPortrait ? Math.round((screenW * 9) / 16) : screenH;
+
+    let cancelled = false;
+    setCurrentTime(0);
+    setDuration(0);
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
+    userPausedRef.current = false;
 
     try {
       if (NativePlayer && typeof NativePlayer.play === 'function') {
-        void NativePlayer.play({
-          url: rawDirectUrl,
-          headers: {
-            'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
-          },
-          isPortrait: isPortraitLayout,
-          height: boxHeight,
-          width: screenW,
-          mode: aspectMode,
+        void Promise.resolve(
+          NativePlayer.play({
+            url: rawDirectUrl,
+            headers: {
+              'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+            },
+            isPortrait: initPortrait,
+            height: boxHeight,
+            width: screenW,
+            mode: aspectMode,
+          })
+        ).then(async () => {
+          if (cancelled) return;
+          if (
+            item.type !== 'live' &&
+            resumeEnabledRef.current &&
+            initialProgressRef.current > 10 &&
+            typeof NativePlayer.seekTo === 'function'
+          ) {
+            isSeekingRef.current = true;
+            setCurrentTime(initialProgressRef.current);
+            currentTimeRef.current = initialProgressRef.current;
+            await NativePlayer.seekTo({ positionMs: Math.floor(initialProgressRef.current * 1000) }).catch(() => {});
+            lockSeekingWindow(900);
+          }
+          if (typeof NativePlayer.getSubtitleTracks === 'function') {
+            try {
+              const subRes = await NativePlayer.getSubtitleTracks();
+              if (!cancelled && Array.isArray(subRes?.tracks)) {
+                setPlayerSubTracks(
+                  subRes.tracks.map((t: { index?: number; label?: string; language?: string }, i: number) => ({
+                    id: typeof t.index === 'number' ? t.index : i,
+                    name: t.label || `Subtitle ${i + 1}`,
+                    lang: t.language || '',
+                    source: 'native' as const,
+                  }))
+                );
+              }
+            } catch {}
+          }
         });
         clearLoadingState();
         setIsPlaying(true);
@@ -2628,33 +2818,110 @@ export function VideoPlayerModal({
     }
 
     return () => {
+      cancelled = true;
       try {
         if (NativePlayer && typeof NativePlayer.stop === 'function') {
           void NativePlayer.stop();
         }
       } catch {}
     };
-  }, [aspectMode, catchupOverrideUrl, clearLoadingState, isPortraitLayout, item, multiViewOpen, playlist, retryToken]);
+    // Intentionally omit isPortraitLayout & aspectMode so rotating NEVER stops or restarts playback
+  }, [
+    catchupOverrideUrl,
+    clearLoadingState,
+    item.id,
+    item.streamId,
+    item.streamUrl,
+    item.type,
+    lockSeekingWindow,
+    multiViewOpen,
+    playlist.password,
+    playlist.serverUrl,
+    playlist.username,
+    retryToken,
+  ]);
 
-  // Sizing & aspect ratio updates when orientation changes
+  // Zero-delay sizing, immersive mode, & resize mode updates when orientation or screen fit changes
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || multiViewOpen) return;
     try {
       const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
       const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
       const boxHeight = isPortraitLayout ? Math.round((screenW * 9) / 16) : screenH;
-      if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
+      if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
+        void NativePlayer.setPortrait({ isPortrait: isPortraitLayout });
+      } else if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
         void NativePlayer.updateLayout({
           isPortrait: isPortraitLayout,
           height: boxHeight,
           width: screenW,
         });
       }
+      if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
+        void NativePlayer.setImmersive({ enabled: !isPortraitLayout });
+      }
       if (NativePlayer && typeof NativePlayer.setResizeMode === 'function') {
         void NativePlayer.setResizeMode({ mode: aspectMode });
       }
     } catch {}
   }, [aspectMode, isPortraitLayout, multiViewOpen]);
+
+  // Poll Native ExoPlayer position every 1s unless a user seek lock is active
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || multiViewOpen) return;
+    let disposed = false;
+    let saveTick = 0;
+
+    const pollPosition = async () => {
+      if (disposed || isSeekingRef.current) return;
+      if (!NativePlayer || typeof NativePlayer.getPosition !== 'function') return;
+      try {
+        const res = await NativePlayer.getPosition();
+        if (disposed || isSeekingRef.current || !res) return;
+
+        const rawPosMs =
+          typeof res.positionMs === 'number'
+            ? res.positionMs
+            : typeof res.position === 'number'
+              ? res.position * 1000
+              : 0;
+        const rawDurMs =
+          typeof res.durationMs === 'number'
+            ? res.durationMs
+            : typeof res.duration === 'number'
+              ? res.duration * 1000
+              : 0;
+
+        const posSec = Math.max(0, rawPosMs / 1000);
+        const durSec = Math.max(0, rawDurMs / 1000);
+
+        if (durSec > 0) {
+          setDuration(durSec);
+          durationRef.current = durSec;
+        }
+        if (Number.isFinite(posSec)) {
+          setCurrentTime(posSec);
+          currentTimeRef.current = posSec;
+        }
+
+        saveTick += 1;
+        if (item.type !== 'live' && saveTick % 5 === 0 && posSec > 2) {
+          onProgressUpdate(item, posSec, durSec, episodeLabel);
+        }
+      } catch {
+        // Ignore transient bridge polling errors
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void pollPosition();
+    }, 1000);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [episodeLabel, item, multiViewOpen, onProgressUpdate]);
 
   const barsVisible =
     !isLocked &&
@@ -3359,7 +3626,7 @@ export function VideoPlayerModal({
           </div>
         )}
 
-        {/* Floating Back and Settings buttons on Portrait 16:9 Cutout */}
+        {/* Floating Back and TXT / Settings buttons on Portrait 16:9 Cutout */}
         {isPortraitLayout && !multiViewOpen && (
           <div
             data-player-ui="true"
@@ -3374,14 +3641,30 @@ export function VideoPlayerModal({
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
-            <button
-              type="button"
-              onClick={() => openTracksDialog('video')}
-              aria-label="Player Settings"
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 backdrop-blur-sm shadow-md transition-transform active:scale-95"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
+            {canSeekVod ? (
+              <button
+                type="button"
+                onClick={() => openTracksDialog('text')}
+                aria-label="Subtitles and Captions"
+                className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold tracking-wider backdrop-blur-sm shadow-md transition-transform active:scale-95 ${
+                  subCues.length > 0 || activePlayerSub >= 0
+                    ? 'bg-blue-600/85 text-white border border-blue-400/50'
+                    : 'bg-black/65 text-white border border-white/15 hover:bg-black/85'
+                }`}
+              >
+                <Captions className="h-4 w-4" />
+                <span>TXT</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openTracksDialog('video')}
+                aria-label="Player Settings"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 backdrop-blur-sm shadow-md transition-transform active:scale-95"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
           </div>
         )}
 
@@ -3505,19 +3788,36 @@ export function VideoPlayerModal({
                   <Scaling className="h-4 w-4" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => openTracksDialog('text')}
-                  title="Subtitles & Captions"
-                  aria-label="Subtitles"
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
-                    subCues.length > 0 || activePlayerSub >= 0
-                      ? 'bg-blue-600/35 text-blue-300'
-                      : 'text-slate-200 hover:bg-white/10'
-                  }`}
-                >
-                  <Captions className="h-4 w-4" />
-                </button>
+                {canSeekVod ? (
+                  <button
+                    type="button"
+                    onClick={() => openTracksDialog('text')}
+                    title="Subtitles & Captions"
+                    aria-label="Subtitles TXT"
+                    className={`inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold tracking-wider transition-colors ${
+                      subCues.length > 0 || activePlayerSub >= 0
+                        ? 'bg-blue-600/45 text-blue-200 border border-blue-400/40'
+                        : 'bg-white/10 text-slate-100 hover:bg-white/20'
+                    }`}
+                  >
+                    <Captions className="h-4 w-4" />
+                    <span>TXT</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openTracksDialog('text')}
+                    title="Subtitles & Captions"
+                    aria-label="Subtitles"
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+                      subCues.length > 0 || activePlayerSub >= 0
+                        ? 'bg-blue-600/35 text-blue-300'
+                        : 'text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <Captions className="h-4 w-4" />
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -3529,15 +3829,17 @@ export function VideoPlayerModal({
                   <PictureInPicture2 className="h-4 w-4" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => openTracksDialog('video')}
-                  title="Player Settings & Tracks"
-                  aria-label="Settings"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
-                >
-                  <Settings className="h-4 w-4" />
-                </button>
+                {!canSeekVod && (
+                  <button
+                    type="button"
+                    onClick={() => openTracksDialog('video')}
+                    title="Player Settings & Tracks"
+                    aria-label="Settings"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:bg-white/10"
+                  >
+                    <Settings className="h-4 w-4" />
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -3554,7 +3856,7 @@ export function VideoPlayerModal({
             <div
               data-player-ui="true"
               onClick={(e) => e.stopPropagation()}
-              className={`absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2 py-3 backdrop-blur-md transition-opacity duration-200 ${
+              className={`absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2.5 py-3 backdrop-blur-md transition-opacity duration-200 touch-none select-none ${
                 barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -3566,16 +3868,75 @@ export function VideoPlayerModal({
                 aria-valuemin={20}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(brightness * 100)}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  brightnessPillPointerIdRef.current = e.pointerId;
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {}
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
+                  const next = 0.2 + Math.max(0, Math.min(1, ratio)) * 0.8;
+                  applyBrightnessChange(next);
+                  setGestureHud({ type: 'brightness', percent: Math.round(next * 100) });
+                  revealHud();
+                }}
+                onPointerMove={(e) => {
+                  if (brightnessPillPointerIdRef.current !== e.pointerId) return;
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
+                  const next = 0.2 + Math.max(0, Math.min(1, ratio)) * 0.8;
+                  applyBrightnessChange(next);
+                  setGestureHud({ type: 'brightness', percent: Math.round(next * 100) });
+                  revealHud();
+                }}
+                onPointerUp={(e) => {
+                  if (brightnessPillPointerIdRef.current !== e.pointerId) return;
+                  brightnessPillPointerIdRef.current = null;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {}
+                  if (gestureHudTimerRef.current) window.clearTimeout(gestureHudTimerRef.current);
+                  gestureHudTimerRef.current = window.setTimeout(() => setGestureHud(null), 900);
+                }}
+                onPointerCancel={() => {
+                  brightnessPillPointerIdRef.current = null;
+                  setGestureHud(null);
+                }}
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  const t = e.touches[0];
+                  if (!t) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (t.clientY - rect.top) / Math.max(rect.height, 1);
+                  const next = 0.2 + Math.max(0, Math.min(1, ratio)) * 0.8;
+                  applyBrightnessChange(next);
+                  setGestureHud({ type: 'brightness', percent: Math.round(next * 100) });
+                  revealHud();
+                }}
+                onTouchMove={(e) => {
+                  e.stopPropagation();
+                  const t = e.touches[0];
+                  if (!t) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (t.clientY - rect.top) / Math.max(rect.height, 1);
+                  const next = 0.2 + Math.max(0, Math.min(1, ratio)) * 0.8;
+                  applyBrightnessChange(next);
+                  setGestureHud({ type: 'brightness', percent: Math.round(next * 100) });
+                  revealHud();
+                }}
                 onClick={(e) => {
+                  e.stopPropagation();
                   const rect = e.currentTarget.getBoundingClientRect();
                   const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
                   applyBrightnessChange(0.2 + Math.max(0, Math.min(1, ratio)) * 0.8);
                   revealHud();
                 }}
-                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20 touch-none select-none"
+                className="relative h-28 w-4 cursor-pointer overflow-hidden rounded-full bg-white/20 touch-none select-none"
               >
                 <div
-                  className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-amber-500 to-amber-300"
+                  className="pointer-events-none absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-amber-500 to-amber-300"
                   style={{ height: `${Math.round(((brightness - 0.2) / 0.8) * 100)}%` }}
                 />
               </div>
@@ -3599,7 +3960,7 @@ export function VideoPlayerModal({
             <div
               data-player-ui="true"
               onClick={(e) => e.stopPropagation()}
-              className={`absolute right-3 sm:right-5 mr-6 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2 py-3 backdrop-blur-md transition-opacity duration-200 ${
+              className={`absolute right-3 sm:right-5 mr-6 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2.5 py-3 backdrop-blur-md transition-opacity duration-200 touch-none select-none ${
                 barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -3615,23 +3976,82 @@ export function VideoPlayerModal({
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(volumeLevel * 100)}
-                onClick={(e) => {
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  volumePillPointerIdRef.current = e.pointerId;
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {}
                   const rect = e.currentTarget.getBoundingClientRect();
                   const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
-                  applyVolumeChange(Math.max(0, Math.min(1, ratio)));
+                  const next = Math.max(0, Math.min(1, ratio));
+                  void applyVolumeChange(next);
+                  setGestureHud({ type: 'volume', percent: Math.round(next * 100) });
                   revealHud();
                 }}
-                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20 touch-none select-none"
+                onPointerMove={(e) => {
+                  if (volumePillPointerIdRef.current !== e.pointerId) return;
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
+                  const next = Math.max(0, Math.min(1, ratio));
+                  void applyVolumeChange(next);
+                  setGestureHud({ type: 'volume', percent: Math.round(next * 100) });
+                  revealHud();
+                }}
+                onPointerUp={(e) => {
+                  if (volumePillPointerIdRef.current !== e.pointerId) return;
+                  volumePillPointerIdRef.current = null;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {}
+                  if (gestureHudTimerRef.current) window.clearTimeout(gestureHudTimerRef.current);
+                  gestureHudTimerRef.current = window.setTimeout(() => setGestureHud(null), 900);
+                }}
+                onPointerCancel={() => {
+                  volumePillPointerIdRef.current = null;
+                  setGestureHud(null);
+                }}
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  const t = e.touches[0];
+                  if (!t) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (t.clientY - rect.top) / Math.max(rect.height, 1);
+                  const next = Math.max(0, Math.min(1, ratio));
+                  void applyVolumeChange(next);
+                  setGestureHud({ type: 'volume', percent: Math.round(next * 100) });
+                  revealHud();
+                }}
+                onTouchMove={(e) => {
+                  e.stopPropagation();
+                  const t = e.touches[0];
+                  if (!t) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (t.clientY - rect.top) / Math.max(rect.height, 1);
+                  const next = Math.max(0, Math.min(1, ratio));
+                  void applyVolumeChange(next);
+                  setGestureHud({ type: 'volume', percent: Math.round(next * 100) });
+                  revealHud();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = 1 - (e.clientY - rect.top) / Math.max(rect.height, 1);
+                  void applyVolumeChange(Math.max(0, Math.min(1, ratio)));
+                  revealHud();
+                }}
+                className="relative h-28 w-4 cursor-pointer overflow-hidden rounded-full bg-white/20 touch-none select-none"
               >
                 <div
-                  className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-blue-600 to-cyan-400"
+                  className="pointer-events-none absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-blue-600 to-cyan-400"
                   style={{ height: `${Math.round(volumeLevel * 100)}%` }}
                 />
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  applyVolumeChange(volumeLevel > 0 ? 0 : 1);
+                  void applyVolumeChange(volumeLevel > 0 ? 0 : 1);
                   revealHud();
                 }}
                 className="rounded-md bg-white/15 px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase text-slate-200 hover:bg-white/25"
@@ -3900,16 +4320,24 @@ export function VideoPlayerModal({
                         : 0
                     }
                     disabled={effectiveDurationSec <= 0}
+                    onPointerDown={() => {
+                      isSeekingRef.current = true;
+                    }}
+                    onTouchStart={() => {
+                      isSeekingRef.current = true;
+                    }}
                     onChange={(e) => {
                       const next = Number(e.target.value);
-                      if (streamMode === 'transcode') {
-                        setTranscodeStartSec(Math.floor(next));
-                        setCurrentTime(0);
-                      } else {
-                        if (videoRef.current) videoRef.current.currentTime = next;
-                        setCurrentTime(next);
-                      }
+                      scheduleSeekCommit(next, false);
                       revealHud();
+                    }}
+                    onPointerUp={(e) => {
+                      const next = Number((e.currentTarget as HTMLInputElement).value);
+                      scheduleSeekCommit(next, true);
+                    }}
+                    onTouchEnd={(e) => {
+                      const next = Number((e.currentTarget as HTMLInputElement).value);
+                      scheduleSeekCommit(next, true);
                     }}
                     className="w-full accent-blue-500 cursor-pointer h-1.5"
                   />
@@ -4051,15 +4479,23 @@ export function VideoPlayerModal({
                     : 0
                 }
                 disabled={effectiveDurationSec <= 0}
+                onPointerDown={() => {
+                  isSeekingRef.current = true;
+                }}
+                onTouchStart={() => {
+                  isSeekingRef.current = true;
+                }}
                 onChange={(e) => {
                   const next = Number(e.target.value);
-                  if (streamMode === 'transcode') {
-                    setTranscodeStartSec(Math.floor(next));
-                    setCurrentTime(0);
-                  } else {
-                    if (videoRef.current) videoRef.current.currentTime = next;
-                    setCurrentTime(next);
-                  }
+                  scheduleSeekCommit(next, false);
+                }}
+                onPointerUp={(e) => {
+                  const next = Number((e.currentTarget as HTMLInputElement).value);
+                  scheduleSeekCommit(next, true);
+                }}
+                onTouchEnd={(e) => {
+                  const next = Number((e.currentTarget as HTMLInputElement).value);
+                  scheduleSeekCommit(next, true);
                 }}
                 className="w-full accent-blue-500 cursor-pointer h-1.5"
               />
@@ -4202,11 +4638,22 @@ export function VideoPlayerModal({
             <button
               type="button"
               onClick={() => openTracksDialog('text')}
-              aria-label="Subtitles and Tracks"
-              title="Audio & Subtitles"
+              aria-label="Subtitles and Captions"
+              title="Subtitles (TXT)"
+              className="flex h-10 shrink-0 px-2.5 items-center justify-center gap-1 rounded-xl bg-white/8 text-xs font-bold text-slate-200 hover:bg-white/15 whitespace-nowrap"
+            >
+              <Captions className="h-4 w-4 text-blue-400" />
+              <span>TXT</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openTracksDialog('video')}
+              aria-label="Player Settings & Tracks"
+              title="Settings & Audio Tracks"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
             >
-              <Captions className="h-4 w-4" />
+              <Settings className="h-4 w-4" />
             </button>
 
             <button
@@ -4970,11 +5417,12 @@ export function VideoPlayerModal({
                           onClick={() => {
                             setTracksDialogOpen(false);
                             setSubSearchOpen(true);
+                            void runOnlineSubtitleSearch();
                           }}
                           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                         >
                           <Search className="h-3.5 w-3.5" />
-                          <span>Search Online</span>
+                          <span>Auto-Search Online Subtitles</span>
                         </button>
                         <button
                           type="button"

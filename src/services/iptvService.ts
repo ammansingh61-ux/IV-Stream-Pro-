@@ -769,7 +769,11 @@ async function mapLiveStreamsToItemsAsync(
     const catIdsArr = Array.isArray(row.category_ids) ? row.category_ids : [];
     const rawCatId = String(row.category_id ?? catIdsArr[0] ?? 'uncategorized');
     const catKey = `live:${rawCatId}`;
-    const catName = categoryNameLookup.get(catKey) || 'Live TV';
+    const explicitName = row.category_name ? String(row.category_name).trim() : '';
+    const catName =
+      categoryNameLookup.get(catKey) ||
+      explicitName ||
+      (rawCatId !== 'uncategorized' ? `Category ${rawCatId}` : 'Live TV');
     const name = String(row.name || `Channel ${i + 1}`);
     const isSports = detectIsSports(name, catName);
     categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
@@ -828,9 +832,14 @@ function mapVodRowsToMediaItems(
       row.category_id ?? catIdsArr[0] ?? fallbackRawCatId ?? 'uncategorized'
     );
     const catKey = `movie:${rawCatId}`;
-    const catName = categoryNameLookup.get(catKey) || 'Movies';
+    const explicitName = row.category_name ? String(row.category_name).trim() : '';
+    const catName =
+      categoryNameLookup.get(catKey) ||
+      explicitName ||
+      (rawCatId !== 'uncategorized' ? `Category ${rawCatId}` : 'Movies');
     const name = String(row.name || row.title || `Movie ${i + 1}`);
-    const ext = row.container_extension ? String(row.container_extension) : 'mp4';
+    const rawExt = row.container_extension ? String(row.container_extension).replace(/^\./, '').trim() : '';
+    const ext = rawExt || 'mp4';
     const poster = row.stream_icon ? String(row.stream_icon) : undefined;
     categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
 
@@ -900,7 +909,11 @@ async function mapSeriesStreamsToItemsAsync(
     const catIdsArr = Array.isArray(row.category_ids) ? row.category_ids : [];
     const rawCatId = String(row.category_id ?? catIdsArr[0] ?? 'uncategorized');
     const catKey = `series:${rawCatId}`;
-    const catName = categoryNameLookup.get(catKey) || 'Series';
+    const explicitName = row.category_name ? String(row.category_name).trim() : '';
+    const catName =
+      categoryNameLookup.get(catKey) ||
+      explicitName ||
+      (rawCatId !== 'uncategorized' ? `Category ${rawCatId}` : 'Series');
     const name = String(row.name || row.title || `Series ${i + 1}`);
     categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
 

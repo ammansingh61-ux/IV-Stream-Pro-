@@ -11,9 +11,11 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { PlaylistModal } from './components/PlaylistModal';
 import { SearchModal } from './components/SearchModal';
 import { SettingsView, type SettingsSection } from './components/SettingsView';
+import { UpdateAvailableModal } from './components/UpdateAvailableModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { useDpadNavigation } from './utils/useDpadNavigation';
 import {
+  STARTER_CATEGORIES,
   STARTER_MEDIA_ITEMS,
   STARTER_PLAYLIST,
   STARTER_PLAYLIST_ID,
@@ -36,6 +38,11 @@ import {
   syncPlaylistBackgroundEpg,
 } from './services/iptvService';
 import { logDiagnostic } from './services/diagnosticService';
+import {
+  checkForAppUpdate,
+  triggerAppUpdateInstall,
+  type AppReleaseUpdate,
+} from './services/updaterService';
 import { launchExternalVlc } from './utils/m3uParser';
 import type {
   AppSettings,
@@ -47,6 +54,8 @@ import type {
   PlaylistProfile,
   WatchHistoryEntry,
 } from './types/iptv';
+
+export const CURRENT_APP_VERSION = '1.0.0';
 
 const STORAGE_KEYS = {
   playlists: 'velastream_playlists_v1',
@@ -101,7 +110,12 @@ function writeJsonSafe(key: string, value: unknown): void {
 export default function App() {
   const [playlists, setPlaylists] = useState<PlaylistProfile[]>(() => {
     const saved = readJson<PlaylistProfile[]>(STORAGE_KEYS.playlists, []);
-    return saved.length > 0 ? saved : [STARTER_PLAYLIST];
+    if (saved.length === 0) return [STARTER_PLAYLIST];
+    return saved.map((pl) =>
+      pl.id === STARTER_PLAYLIST_ID
+        ? { ...pl, categories: STARTER_CATEGORIES, counts: STARTER_PLAYLIST.counts }
+        : pl
+    );
   });
 
   const [activePlaylistId, setActivePlaylistId] = useState<string>(() => {
@@ -188,6 +202,17 @@ export default function App() {
   const lastBackPressAtRef = useRef(0);
   const exitToastTimerRef = useRef<number | null>(null);
   const [exitToastVisible, setExitToastVisible] = useState(false);
+
+  const [checkingForUpdate, setCheckingForUpdate] = useState(false);
+  const [updateModalInfo, setUpdateModalInfo] = useState<AppReleaseUpdate | null>(null);
+  const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false);
+  const [updateInstallError, setUpdateInstallError] = useState<string | null>(null);
+  const [appToast, setAppToast] = useState<{
+    message: string;
+    variant: 'success' | 'error';
+  } | null>(null);
+  const appToastTimerRef = useRef<number | null>(null);
+  const hasRunBootUpdateCheckRef = useRef(false);
 
   useDpadNavigation(Boolean(playingState));
 
@@ -1373,7 +1398,84 @@ export default function App() {
     []
   );
 
+  const showAppToast = useCallback(
+    (message: string, variant: 'success' | 'error' = 'success') => {
+      if (appToastTimerRef.current) {
+        window.clearTimeout(appToastTimerRef.current);
+      }
+      setAppToast({ message, variant });
+      appToastTimerRef.current = window.setTimeout(() => {
+        setAppToast(null);
+        appToastTimerRef.current = null;
+      }, 3400);
+    },
+    []
+  );
+
+  const handleCheckForUpdates = useCallback(
+    async (isManual: boolean) => {
+      if (isManual) {
+        setCheckingForUpdate(true);
+      }
+      try {
+        const result = await checkForAppUpdate(CURRENT_APP_VERSION);
+        if (result.status === 'update-available') {
+          setUpdateInstallError(null);
+          setIsDownloadingUpdate(false);
+          setUpdateModalInfo(result.update);
+        } else if (isManual) {
+          showAppToast(`iMStream is up to date (v${CURRENT_APP_VERSION})`, 'success');
+        }
+      } catch {
+        if (isManual) {
+          showAppToast('Unable to check for updates right now.', 'error');
+        }
+      } finally {
+        if (isManual) {
+          setCheckingForUpdate(false);
+        }
+      }
+    },
+    [showAppToast]
+  );
+
+  useEffect(() => {
+    if (hasRunBootUpdateCheckRef.current) return;
+    hasRunBootUpdateCheckRef.current = true;
+    void handleCheckForUpdates(false);
+    return () => {
+      if (appToastTimerRef.current) {
+        window.clearTimeout(appToastTimerRef.current);
+      }
+    };
+  }, [handleCheckForUpdates]);
+
+  const handleUpdateNow = useCallback(async () => {
+    if (!updateModalInfo || isDownloadingUpdate) return;
+    setUpdateInstallError(null);
+    setIsDownloadingUpdate(true);
+    try {
+      await triggerAppUpdateInstall(updateModalInfo.apkDownloadUrl);
+      if (!Capacitor.isNativePlatform()) {
+        window.setTimeout(() => {
+          setIsDownloadingUpdate(false);
+        }, 700);
+      } else {
+        setIsDownloadingUpdate(false);
+      }
+    } catch {
+      setUpdateInstallError('Failed to download update. Please try again.');
+      setIsDownloadingUpdate(false);
+    }
+  }, [isDownloadingUpdate, updateModalInfo]);
+
   backActionRef.current = () => {
+    if (updateModalInfo !== null) {
+      if (!isDownloadingUpdate) {
+        setUpdateModalInfo(null);
+      }
+      return;
+    }
     // 1 & 2 (Player internal): MultiView, MultiView Picker, Subtitle Search, Tracks Dialog, Channels Drawer, Info Overlay
     if (playingState && playerBackHandlerRef.current?.()) {
       return;
@@ -1588,6 +1690,9 @@ export default function App() {
               onClose={() => setSettingsOpen(false)}
               initialSection={settingsInitialSection}
               onRegisterBackHandler={handleRegisterSettingsBackHandler}
+              currentAppVersion={CURRENT_APP_VERSION}
+              checkingForUpdate={checkingForUpdate}
+              onCheckForUpdates={() => void handleCheckForUpdates(true)}
             />
           ) : activeTab === 'home' ? (
             <HomeView
@@ -1653,6 +1758,7 @@ export default function App() {
             setSettingsOpen(true);
           }}
           onRegisterBackHandler={handleRegisterAppMenuBackHandler}
+          currentAppVersion={CURRENT_APP_VERSION}
         />
       )}
 
@@ -1725,6 +1831,55 @@ export default function App() {
           onClose={() => setPlayingState(null)}
           onRegisterBackHandler={handleRegisterPlayerBackHandler}
         />
+      )}
+
+      {updateModalInfo && (
+        <UpdateAvailableModal
+          update={updateModalInfo}
+          isDownloading={isDownloadingUpdate}
+          errorMessage={updateInstallError}
+          onUpdateNow={() => void handleUpdateNow()}
+          onLater={() => {
+            if (!isDownloadingUpdate) {
+              setUpdateModalInfo(null);
+            }
+          }}
+        />
+      )}
+
+      {appToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4 w-full max-w-md flex justify-center"
+        >
+          <div
+            className={`inline-flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-semibold shadow-2xl backdrop-blur-md ${
+              appToast.variant === 'error'
+                ? 'border-rose-500/40 bg-[#1B1014]/95 text-rose-200'
+                : 'border-emerald-500/40 bg-[#0D1A15]/95 text-emerald-200'
+            }`}
+          >
+            {appToast.variant === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            )}
+            <span>{appToast.message}</span>
+          </div>
+        </div>
+      )}
+
+      {exitToastVisible && !appToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4"
+        >
+          <div className="rounded-2xl border border-white/15 bg-[#12151E]/95 px-4 py-2.5 text-xs font-semibold text-slate-200 shadow-2xl backdrop-blur-md">
+            Press Back again to exit iMStream
+          </div>
+        </div>
       )}
     </div>
   );

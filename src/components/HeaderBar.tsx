@@ -48,7 +48,7 @@ export function HeaderBar({
           <img
             src="./icon.png"
             alt="iMStream"
-            className="w-8 h-8 rounded-lg object-cover shadow-md"
+            className="w-8 h-8 rounded-xl object-cover border border-orange-500/30 shadow-md"
           />
           <span>
             iM<span className="text-sky-400">Stream</span>

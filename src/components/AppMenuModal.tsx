@@ -29,6 +29,7 @@ interface AppMenuModalProps {
   onOpenConnectSource: () => void;
   onOpenSettingsSection: (section: SettingsJumpSection) => void;
   onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
+  currentAppVersion?: string;
 }
 
 const DEVICE_ID_STORAGE_KEY = 'imstream_device_id_v1';
@@ -151,6 +152,7 @@ export function AppMenuModal({
   onOpenConnectSource,
   onOpenSettingsSection,
   onRegisterBackHandler,
+  currentAppVersion = '1.0.0',
 }: AppMenuModalProps) {
   const isNative = Capacitor.isNativePlatform();
   const [deviceId] = useState<string>(() => getOrCreateDeviceId());
@@ -477,7 +479,7 @@ export function AppMenuModal({
                         iM<span className="text-sky-400">Stream</span>
                       </h4>
                       <p className="text-xs text-slate-400 font-mono tabular-nums">
-                        Version v1.0.0 · IPTV &amp; Adaptive Media Player
+                        Version v{currentAppVersion} · IPTV &amp; Adaptive Media Player
                       </p>
                     </div>
                   </div>

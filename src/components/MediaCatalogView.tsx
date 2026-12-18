@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ChevronRight,
   EyeOff,
+  FolderOpen,
   Loader2,
   Pin,
   Play,
@@ -15,12 +16,12 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
-  CategoryItem,
   MediaItem,
   NavTab,
   PlaylistModification,
   PlaylistProfile,
 } from '../types/iptv';
+import { groupItemsByCategory } from '../utils/categoryGrouping';
 import { MediaArtwork } from './MediaArtwork';
 
 interface MediaCatalogViewProps {
@@ -103,83 +104,53 @@ export function MediaCatalogView({
     [modification.pinnedCategoryIds]
   );
 
-  // Base items for the active view mode (excluding hidden channels & hidden categories)
-  const modeItems = useMemo(() => {
-    return items.filter((item) => {
-      if (hiddenChannelSet.has(item.id)) return false;
-      if (hiddenCategorySet.has(item.categoryId)) return false;
-      if (mode === 'live') return item.type === 'live';
-      if (mode === 'movies') return item.type === 'movie';
-      if (mode === 'series') return item.type === 'series';
-      if (mode === 'sports') return item.isSports;
-      return true;
-    });
-  }, [hiddenCategorySet, hiddenChannelSet, items, mode]);
+  // Unified Category Grouping Helper: guarantees named groups, raw-ID fallbacks, & keyword auto-folders
+  const groupedCatalog = useMemo(
+    () =>
+      groupItemsByCategory({
+        items,
+        playlistCategories: activePlaylist.categories,
+        mode,
+        favorites,
+        hiddenCategorySet,
+        hiddenChannelSet,
+        pinnedCategorySet,
+        categoryOrder: modification.categoryOrder,
+        customGroups: modification.customGroups,
+      }),
+    [
+      activePlaylist.categories,
+      favorites,
+      hiddenCategorySet,
+      hiddenChannelSet,
+      items,
+      mode,
+      modification.categoryOrder,
+      modification.customGroups,
+      pinnedCategorySet,
+    ]
+  );
 
-  // Categories relevant to the active view mode (pinned & ordered)
-  const modeCategories = useMemo<CategoryItem[]>(() => {
-    const orderIdx = new Map<string, number>();
-    modification.categoryOrder.forEach((id, i) => orderIdx.set(id, i));
+  const modeItems = groupedCatalog.normalizedItems;
+  const modeCategories = groupedCatalog.categories;
+  const favoritesCount = groupedCatalog.favoritesCount;
 
-    let baseCats: CategoryItem[] = [];
-    if (mode === 'sports') {
-      const catMap = new Map<string, CategoryItem>();
-      for (const item of modeItems) {
-        const existing = catMap.get(item.categoryId);
-        if (existing) {
-          existing.count += 1;
-        } else {
-          catMap.set(item.categoryId, {
-            id: item.categoryId,
-            name: item.categoryName,
-            type: item.type,
-            count: 1,
-            isSports: true,
-          });
-        }
-      }
-      baseCats = Array.from(catMap.values());
-    } else {
-      const targetType = mode === 'live' ? 'live' : mode === 'movies' ? 'movie' : 'series';
-      baseCats = activePlaylist.categories.filter(
-        (c) => c.type === targetType && !hiddenCategorySet.has(c.id)
-      );
+  // Ensure selectedCategoryId stays valid for the active tab (fallback to 'all')
+  const effectiveCategoryId = useMemo(() => {
+    if (selectedCategoryId === 'all' || selectedCategoryId === 'favorites') {
+      return selectedCategoryId;
     }
-
-    const sorted = [...baseCats].sort((a, b) => {
-      const ap = pinnedCategorySet.has(a.id) ? 0 : 1;
-      const bp = pinnedCategorySet.has(b.id) ? 0 : 1;
-      if (ap !== bp) return ap - bp;
-      const ao = orderIdx.get(a.id);
-      const bo = orderIdx.get(b.id);
-      if (ao !== undefined && bo !== undefined) return ao - bo;
-      if (ao !== undefined) return -1;
-      if (bo !== undefined) return 1;
-      return a.name.localeCompare(b.name);
-    });
-
-    if (mode === 'live' && modification.customGroups.length > 0) {
-      const customCats: CategoryItem[] = modification.customGroups.map((g) => ({
-        id: g.id,
-        name: g.name,
-        type: 'live',
-        count: g.itemIds.filter((id) => !hiddenChannelSet.has(id)).length,
-        isSports: false,
-      }));
-      return [...customCats, ...sorted];
+    if (modeCategories.some((c) => c.id === selectedCategoryId)) {
+      return selectedCategoryId;
     }
+    return 'all';
+  }, [modeCategories, selectedCategoryId]);
 
-    return sorted;
-  }, [
-    activePlaylist.categories,
-    hiddenCategorySet,
-    hiddenChannelSet,
-    mode,
-    modeItems,
-    modification.categoryOrder,
-    modification.customGroups,
-    pinnedCategorySet,
-  ]);
+  const activeCategoryLabel = useMemo(() => {
+    if (effectiveCategoryId === 'all') return 'All';
+    if (effectiveCategoryId === 'favorites') return 'Favorites';
+    return modeCategories.find((c) => c.id === effectiveCategoryId)?.name || 'All';
+  }, [effectiveCategoryId, modeCategories]);
 
   const filteredCategories = useMemo(() => {
     const q = categorySearch.trim().toLowerCase();
@@ -197,26 +168,35 @@ export function MediaCatalogView({
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return modeItems.filter((item) => {
-      if (selectedCategoryId === 'favorites') {
-        if (!favorites.has(item.id)) return false;
-      } else if (selectedCategoryId !== 'all') {
-        const customSet = customGroupLookup.get(selectedCategoryId);
-        if (customSet) {
-          if (!customSet.has(item.id)) return false;
-        } else if (item.categoryId !== selectedCategoryId) {
-          return false;
-        }
+    let baseList: MediaItem[];
+
+    if (effectiveCategoryId === 'all') {
+      baseList = modeItems;
+    } else if (effectiveCategoryId === 'favorites') {
+      baseList = modeItems.filter((item) => favorites.has(item.id));
+    } else {
+      const customSet = customGroupLookup.get(effectiveCategoryId);
+      if (customSet) {
+        baseList = modeItems.filter((item) => customSet.has(item.id));
+      } else {
+        baseList = groupedCatalog.groupedItemsMap.get(effectiveCategoryId) || [];
       }
-      if (q) {
-        return (
-          item.name.toLowerCase().includes(q) ||
-          item.categoryName.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [customGroupLookup, favorites, modeItems, searchQuery, selectedCategoryId]);
+    }
+
+    if (!q) return baseList;
+    return baseList.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.categoryName.toLowerCase().includes(q)
+    );
+  }, [
+    customGroupLookup,
+    effectiveCategoryId,
+    favorites,
+    groupedCatalog.groupedItemsMap,
+    modeItems,
+    searchQuery,
+  ]);
 
   const displayedItems = filteredItems.slice(0, visibleLimit);
   const hasMore = filteredItems.length > visibleLimit;
@@ -237,11 +217,6 @@ export function MediaCatalogView({
     return () => observer.disconnect();
   }, [hasMore, displayedItems.length]);
 
-  const favoritesCount = useMemo(
-    () => modeItems.filter((item) => favorites.has(item.id)).length,
-    [favorites, modeItems]
-  );
-
   const viewTitle =
     mode === 'live'
       ? 'Live TV'
@@ -253,12 +228,12 @@ export function MediaCatalogView({
 
   const sectionPlaceholder =
     mode === 'live'
-      ? 'Search Live TV channels or groups...'
+      ? 'Filter channels...'
       : mode === 'movies'
-        ? 'Search Movies by title or genre...'
+        ? 'Filter movies...'
         : mode === 'series'
-          ? 'Search TV Shows by title or group...'
-          : 'Search Sports channels & events...';
+          ? 'Filter shows...'
+          : 'Filter sports...';
 
   const triggerFavoritePin = (item: MediaItem) => {
     const wasFav = favorites.has(item.id);
@@ -299,62 +274,16 @@ export function MediaCatalogView({
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 pt-5 pb-24 sm:px-6 md:pb-12">
+    <div className="mx-auto max-w-7xl px-3 pt-4 pb-24 sm:px-6 md:pb-12">
       {pinToast && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-400/35 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
           {pinToast}
         </div>
       )}
-      {/* Header & Section Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-white/8">
-        <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            {viewTitle}
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            <span className="font-mono tabular-nums text-slate-200">{filteredItems.length}</span>{' '}
-            titles · <span className="font-mono tabular-nums">{modeCategories.length}</span>{' '}
-            categories in {activePlaylist.name}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 min-w-[230px] sm:w-80">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-400" />
-            <input
-              type="search"
-              data-section-search="true"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={sectionPlaceholder}
-              className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#11141D] pl-10 pr-16 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-medium text-slate-400 hover:bg-white/8 hover:text-white"
-              >
-                Clear
-              </button>
-            )}
-          </div>
-
-          {selectedCategoryId !== 'all' && searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSelectCategoryId('all')}
-              className="min-h-[42px] rounded-xl border border-white/10 bg-[#121622] px-3.5 text-xs font-medium text-slate-200 hover:border-blue-500/40 whitespace-nowrap"
-            >
-              Search All {viewTitle}
-            </button>
-          )}
-        </div>
-      </div>
 
       {/* Slim Movies Sync & Status Bar */}
       {mode === 'movies' && (
-        <div className="mt-4 space-y-2">
+        <div className="mb-4 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#0E1119] px-4 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2 text-slate-300 min-w-0">
               <span className="font-mono font-semibold tabular-nums text-white">
@@ -426,33 +355,51 @@ export function MediaCatalogView({
         </div>
       )}
 
-      {/* Main Split Layout: Category Sidebar + Media Grid/List */}
-      <div className="mt-6 flex flex-col lg:flex-row gap-6">
-        {/* Category Selector (Horizontal on mobile, Sidebar on desktop) */}
-        <aside className="lg:w-72 shrink-0 space-y-3">
-          <div className="hidden lg:block relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+      {/* Forced Two-Column Layout: Left Category Sidebar + Right Content Column */}
+      <div className="flex flex-row items-start gap-3 sm:gap-5">
+        {/* Left Column: Vertical Scrollable Category Sidebar (260px on md+/desktop, compact sidebar on narrow viewports) */}
+        <aside
+          aria-label={`${viewTitle} Categories`}
+          className="w-[144px] sm:w-[210px] md:w-[260px] shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-28"
+        >
+          <div className="mb-2 flex items-center justify-between px-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Categories
+            </span>
+            <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+              {modeCategories.length}
+            </span>
+          </div>
+
+          <div className="relative mb-2.5">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
               type="search"
               value={categorySearch}
               onChange={(e) => setCategorySearch(e.target.value)}
               placeholder="Find category..."
-              className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#0F121A] pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+              className="w-full min-h-[34px] rounded-xl border border-white/10 bg-[#121622] pl-8 pr-2 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
             />
           </div>
 
-          <div className="flex lg:flex-col gap-2 overflow-x-auto no-scrollbar pb-1 lg:max-h-[calc(100vh-260px)] lg:overflow-y-auto">
+          <div className="flex flex-col gap-1.5 max-h-[calc(100vh-220px)] overflow-y-auto pr-0.5">
             <button
               type="button"
               onClick={() => onSelectCategoryId('all')}
-              className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                selectedCategoryId === 'all'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-[#10131C] text-slate-300 border border-white/8 hover:bg-[#171B27]'
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                effectiveCategoryId === 'all'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-[#121622] text-slate-300 border border-white/6 hover:bg-[#191E2E]'
               }`}
             >
-              <span>All {viewTitle}</span>
-              <span className="font-mono text-xs tabular-nums opacity-80">
+              <span className="truncate text-left">All</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums shrink-0 ${
+                  effectiveCategoryId === 'all'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-black/30 text-slate-400'
+                }`}
+              >
                 {modeItems.length}
               </span>
             </button>
@@ -460,254 +407,326 @@ export function MediaCatalogView({
             <button
               type="button"
               onClick={() => onSelectCategoryId('favorites')}
-              className={`flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                selectedCategoryId === 'favorites'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-[#10131C] text-slate-300 border border-white/8 hover:bg-[#171B27]'
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                effectiveCategoryId === 'favorites'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'bg-[#121622] text-slate-300 border border-white/6 hover:bg-[#191E2E]'
               }`}
             >
-              <span>Favorites</span>
-              <span className="font-mono text-xs tabular-nums opacity-80">
+              <span className="truncate text-left">Favorites</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums shrink-0 ${
+                  effectiveCategoryId === 'favorites'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-black/30 text-slate-400'
+                }`}
+              >
                 {favoritesCount}
               </span>
             </button>
 
+            <div className="my-1 border-t border-white/8" />
+
             {filteredCategories.map((cat) => {
-              const active = selectedCategoryId === cat.id;
+              const active = effectiveCategoryId === cat.id;
               const isPinned = pinnedCategorySet.has(cat.id);
               return (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => onSelectCategoryId(cat.id)}
-                  className={`flex items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 lg:w-full ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
                     active
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-[#10131C] text-slate-300 border border-white/8 hover:bg-[#171B27]'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-[#121622] text-slate-300 border border-white/6 hover:bg-[#191E2E]'
                   }`}
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0">
                     {isPinned && <Pin className="h-3 w-3 shrink-0 text-blue-300" />}
-                    <span className="truncate max-w-[170px] text-left">{cat.name}</span>
+                    <span className="truncate text-left">{cat.name}</span>
                   </span>
-                  <span className="font-mono text-xs tabular-nums opacity-80 shrink-0">
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums shrink-0 ${
+                      active ? 'bg-white/20 text-white' : 'bg-black/30 text-slate-400'
+                    }`}
+                  >
                     {cat.count}
                   </span>
                 </button>
               );
             })}
+
+            {filteredCategories.length === 0 && (
+              <p className="px-2 py-4 text-center text-[11px] text-slate-500">
+                No matching categories
+              </p>
+            )}
           </div>
         </aside>
 
-        {/* Media Content Area */}
-        <div className="flex-1 min-w-0">
-          {filteredItems.length === 0 ? (
-            mode === 'movies' &&
-            (movieSyncLoading ||
-              (selectedCategoryId !== 'all' &&
-                selectedCategoryId !== 'favorites' &&
-                loadingMovieCategoryId === selectedCategoryId)) ? (
-              <div className="rounded-3xl border border-white/8 bg-[#0D1017] px-6 py-16 text-center space-y-3">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-sky-400">
-                  <Loader2 className="h-6 w-6 animate-spin" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="font-display text-lg font-semibold text-white">
-                    Loading Movies...
-                  </h3>
-                  <p className="text-sm text-slate-400 max-w-md mx-auto">
-                    {movieSyncStatusText || 'Fetching movie titles for this category...'}
-                  </p>
-                </div>
+        {/* Right Column: Active Category Top Header Bar + Filtered Grid/List */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Top Header Bar: Active Category Name, Item Count & Inline Search Filter */}
+          <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-white/8 bg-[#0C0F17] px-3.5 py-3 sm:px-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <FolderOpen className="h-4 w-4 text-blue-400 shrink-0" />
+                <h1 className="truncate font-display text-lg sm:text-xl font-bold tracking-tight text-white">
+                  {activeCategoryLabel}
+                </h1>
+                <span className="rounded-lg border border-blue-500/30 bg-blue-500/15 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-blue-300 shrink-0">
+                  {filteredItems.length}
+                </span>
               </div>
-            ) : (
-              <div className="rounded-3xl border border-white/8 bg-[#0D1017] px-6 py-14 text-center space-y-4">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white/5 text-blue-400">
-                  <Tv className="h-6 w-6" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="font-display text-lg font-semibold text-white">
-                    No {viewTitle} items found
-                  </h3>
-                  <p className="text-sm text-slate-400 max-w-md mx-auto">
-                    {searchQuery
-                      ? 'Try clearing your search term or selecting another category.'
-                      : mode === 'movies' && activePlaylist.sourceType === 'xtream'
-                        ? 'Select a category or tap Sync Movies above to load titles from your Xtream server.'
-                        : 'Connect an M3U playlist or Xtream Codes account to populate this section.'}
-                  </p>
-                </div>
-                {mode === 'movies' && activePlaylist.sourceType === 'xtream' && onSyncMovies ? (
+              <p className="mt-0.5 truncate text-xs text-slate-400">
+                {viewTitle} · {activePlaylist.name}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 sm:w-64 lg:w-72 shrink-0">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-blue-400" />
+                <input
+                  type="search"
+                  data-section-search="true"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={sectionPlaceholder}
+                  className="w-full min-h-[38px] rounded-xl border border-white/10 bg-[#121622] pl-9 pr-14 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                />
+                {searchQuery && (
                   <button
                     type="button"
-                    onClick={onSyncMovies}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-400 hover:bg-white/8 hover:text-white"
                   >
-                    <RefreshCw className="h-4 w-4" />
-                    <span>Sync Movies</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onOpenConnectModal('xtream')}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>Add M3U or Xtream Source</span>
+                    Clear
                   </button>
                 )}
               </div>
-            )
-          ) : mode === 'live' || mode === 'sports' ? (
-            /* Live Channel List / Cards */
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {displayedItems.map((item) => {
-                const isFav = favorites.has(item.id);
-                return (
-                  <div
-                    key={item.id}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      triggerFavoritePin(item);
-                    }}
-                    className="group flex items-center gap-3 rounded-2xl border border-white/8 bg-[#0E1119] p-3 transition-colors hover:border-blue-500/40 hover:bg-[#141824]"
-                  >
-                    <button
-                      type="button"
-                      onPointerDown={() => handleCardPointerDown(item)}
-                      onPointerUp={cancelLongPress}
-                      onPointerLeave={cancelLongPress}
-                      onPointerCancel={cancelLongPress}
-                      onClick={() => handleItemAction(item)}
-                      className="flex flex-1 min-w-0 items-center gap-3.5 text-left"
-                    >
-                      {settings.showChannelNumbers && item.channelNumber !== undefined && (
-                        <span className="font-mono text-xs font-medium text-slate-500 tabular-nums w-8 text-right shrink-0">
-                          {item.channelNumber}
-                        </span>
-                      )}
-                      <MediaArtwork
-                        src={item.logo}
-                        alt={item.name}
-                        type={item.type}
-                        className="h-12 w-12 shrink-0 rounded-xl border border-white/8"
-                        imgClassName="h-full w-full object-contain p-1 bg-[#0B0E14]"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-white group-hover:text-blue-400">
-                          {item.name}
-                        </p>
-                        <p className="mt-0.5 truncate text-xs text-slate-400">
-                          {item.categoryName}
-                          {item.tvArchive ? ' · Catch-Up' : ''}
-                        </p>
-                      </div>
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/5 text-slate-300 group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                        <Play className="h-4 w-4 fill-current" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
-                      title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
-                      onClick={() => triggerFavoritePin(item)}
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                        isFav
-                          ? 'text-amber-400 bg-amber-500/15'
-                          : 'text-slate-500 hover:text-amber-300 hover:bg-white/5'
-                      }`}
-                    >
-                      <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-label={`Hide ${item.name}`}
-                      title="Hide channel (restore in Settings)"
-                      onClick={() => onHideChannel(item.id)}
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:text-slate-200 hover:bg-white/5"
-                    >
-                      <EyeOff className="h-4 w-4" />
-                    </button>
-                  </div>
-                );
-              })}
             </div>
-          ) : (
-            /* Poster Grid for Movies & Series */
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
-              {displayedItems.map((item) => {
-                const isFav = favorites.has(item.id);
-                return (
-                  <div
-                    key={item.id}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      triggerFavoritePin(item);
-                    }}
-                    className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/8 bg-[#0E1119] transition-colors hover:border-blue-500/40"
-                  >
+          </div>
+
+          {/* Filtered Content Grid / List */}
+          <div className="flex-1 min-w-0">
+            {filteredItems.length === 0 ? (
+              mode === 'movies' &&
+              (movieSyncLoading ||
+                (effectiveCategoryId !== 'all' &&
+                  effectiveCategoryId !== 'favorites' &&
+                  loadingMovieCategoryId === effectiveCategoryId)) ? (
+                <div className="rounded-3xl border border-white/8 bg-[#0D1017] px-6 py-16 text-center space-y-3">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-sky-400">
+                    <Loader2 className="h-6 w-6 animate-spin" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-display text-lg font-semibold text-white">
+                      Loading Movies...
+                    </h3>
+                    <p className="text-sm text-slate-400 max-w-md mx-auto">
+                      {movieSyncStatusText || 'Fetching movie titles for this category...'}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-3xl border border-white/8 bg-[#0D1017] px-6 py-14 text-center space-y-4">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white/5 text-blue-400">
+                    <Tv className="h-6 w-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-display text-lg font-semibold text-white">
+                      No {activeCategoryLabel === 'All' ? viewTitle : activeCategoryLabel} items found
+                    </h3>
+                    <p className="text-sm text-slate-400 max-w-md mx-auto">
+                      {searchQuery
+                        ? 'Try clearing your search term or selecting another category.'
+                        : effectiveCategoryId === 'favorites'
+                          ? 'Star or long-press any item to pin it to Favorites.'
+                          : mode === 'movies' && activePlaylist.sourceType === 'xtream'
+                            ? 'Tap Sync Movies above to load titles from your Xtream server.'
+                            : 'Connect an M3U playlist or Xtream Codes account to populate this section.'}
+                    </p>
+                  </div>
+                  {mode === 'movies' && activePlaylist.sourceType === 'xtream' && onSyncMovies ? (
                     <button
                       type="button"
-                      onPointerDown={() => handleCardPointerDown(item)}
-                      onPointerUp={cancelLongPress}
-                      onPointerLeave={cancelLongPress}
-                      onPointerCancel={cancelLongPress}
-                      onClick={() => handleItemAction(item)}
-                      className="relative aspect-[3/4] w-full text-left overflow-hidden"
+                      onClick={onSyncMovies}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
                     >
-                      <MediaArtwork
-                        src={item.poster || item.logo || item.backdrop}
-                        alt={item.name}
-                        type={item.type}
-                        className="h-full w-full"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#06070A] via-transparent to-transparent opacity-90" />
-                      <div className="absolute inset-x-0 bottom-0 p-3 flex items-end justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-white group-hover:text-blue-400">
+                      <RefreshCw className="h-4 w-4" />
+                      <span>Sync Movies</span>
+                    </button>
+                  ) : effectiveCategoryId !== 'all' ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectCategoryId('all')}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+                    >
+                      <span>Show All {viewTitle}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenConnectModal('xtream')}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Add M3U or Xtream Source</span>
+                    </button>
+                  )}
+                </div>
+              )
+            ) : mode === 'live' || mode === 'sports' ? (
+              /* Live Channel List / Cards */
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 sm:gap-3">
+                {displayedItems.map((item) => {
+                  const isFav = favorites.has(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        triggerFavoritePin(item);
+                      }}
+                      className="group flex items-center gap-2.5 rounded-2xl border border-white/8 bg-[#0E1119] p-2.5 sm:p-3 transition-colors hover:border-blue-500/40 hover:bg-[#141824]"
+                    >
+                      <button
+                        type="button"
+                        onPointerDown={() => handleCardPointerDown(item)}
+                        onPointerUp={cancelLongPress}
+                        onPointerLeave={cancelLongPress}
+                        onPointerCancel={cancelLongPress}
+                        onClick={() => handleItemAction(item)}
+                        className="flex flex-1 min-w-0 items-center gap-3 text-left"
+                      >
+                        {settings.showChannelNumbers && item.channelNumber !== undefined && (
+                          <span className="hidden sm:inline font-mono text-xs font-medium text-slate-500 tabular-nums w-7 text-right shrink-0">
+                            {item.channelNumber}
+                          </span>
+                        )}
+                        <MediaArtwork
+                          src={item.logo}
+                          alt={item.name}
+                          type={item.type}
+                          className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-xl border border-white/8"
+                          imgClassName="h-full w-full object-contain p-1 bg-[#0B0E14]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs sm:text-sm font-semibold text-white group-hover:text-blue-400">
                             {item.name}
                           </p>
-                          <p className="mt-0.5 truncate text-xs text-slate-400">
-                            {item.year || item.categoryName}
-                            {item.rating ? ` · ★ ${item.rating}` : ''}
+                          <p className="mt-0.5 truncate text-[11px] sm:text-xs text-slate-400">
+                            {item.categoryName}
+                            {item.tvArchive ? ' · Catch-Up' : ''}
                           </p>
                         </div>
-                        <ChevronRight className="h-4 w-4 text-slate-400 shrink-0 group-hover:text-blue-400" />
-                      </div>
-                    </button>
+                        <span className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/5 text-slate-300 group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                          <Play className="h-4 w-4 fill-current" />
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
-                      title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
-                      onClick={() => triggerFavoritePin(item)}
-                      className={`absolute top-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-xl backdrop-blur-md transition-colors ${
-                        isFav
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-black/55 text-slate-300 hover:bg-black/80 hover:text-amber-300'
-                      }`}
+                      <button
+                        type="button"
+                        aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                        title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                        onClick={() => triggerFavoritePin(item)}
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                          isFav
+                            ? 'text-amber-400 bg-amber-500/15'
+                            : 'text-slate-500 hover:text-amber-300 hover:bg-white/5'
+                        }`}
+                      >
+                        <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`Hide ${item.name}`}
+                        title="Hide channel (restore in Settings)"
+                        onClick={() => onHideChannel(item.id)}
+                        className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:text-slate-200 hover:bg-white/5"
+                      >
+                        <EyeOff className="h-4 w-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* Poster Grid for Movies & Series */
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+                {displayedItems.map((item) => {
+                  const isFav = favorites.has(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        triggerFavoritePin(item);
+                      }}
+                      className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/8 bg-[#0E1119] transition-colors hover:border-blue-500/40"
                     >
-                      <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                      <button
+                        type="button"
+                        onPointerDown={() => handleCardPointerDown(item)}
+                        onPointerUp={cancelLongPress}
+                        onPointerLeave={cancelLongPress}
+                        onPointerCancel={cancelLongPress}
+                        onClick={() => handleItemAction(item)}
+                        className="relative aspect-[3/4] w-full text-left overflow-hidden"
+                      >
+                        <MediaArtwork
+                          src={item.poster || item.logo || item.backdrop}
+                          alt={item.name}
+                          type={item.type}
+                          className="h-full w-full"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#06070A] via-transparent to-transparent opacity-90" />
+                        <div className="absolute inset-x-0 bottom-0 p-3 flex items-end justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-white group-hover:text-blue-400">
+                              {item.name}
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-slate-400">
+                              {item.year || item.categoryName}
+                              {item.rating ? ` · ★ ${item.rating}` : ''}
+                            </p>
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-slate-400 shrink-0 group-hover:text-blue-400" />
+                        </div>
+                      </button>
 
-          {hasMore && (
-            <div ref={sentinelRef} className="mt-8 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
-                className="min-h-[44px] rounded-xl border border-white/10 bg-[#121621] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:border-blue-500/40 hover:bg-[#191F2E]"
-              >
-                Load 60 More ({filteredItems.length - visibleLimit} remaining)
-              </button>
-            </div>
-          )}
+                      <button
+                        type="button"
+                        aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                        title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                        onClick={() => triggerFavoritePin(item)}
+                        className={`absolute top-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-xl backdrop-blur-md transition-colors ${
+                          isFav
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-black/55 text-slate-300 hover:bg-black/80 hover:text-amber-300'
+                        }`}
+                      >
+                        <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {hasMore && (
+              <div ref={sentinelRef} className="mt-8 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
+                  className="min-h-[44px] rounded-xl border border-white/10 bg-[#121621] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:border-blue-500/40 hover:bg-[#191F2E]"
+                >
+                  Load 60 More ({filteredItems.length - visibleLimit} remaining)
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

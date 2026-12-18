@@ -3577,7 +3577,7 @@ export function VideoPlayerModal({
                   applyBrightnessChange(0.2 + Math.max(0, Math.min(1, ratio)) * 0.8);
                   revealHud();
                 }}
-                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20"
+                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20 touch-none select-none"
               >
                 <div
                   className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-amber-500 to-amber-300"
@@ -3626,7 +3626,7 @@ export function VideoPlayerModal({
                   applyVolumeChange(Math.max(0, Math.min(1, ratio)));
                   revealHud();
                 }}
-                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20"
+                className="relative h-28 w-3 cursor-pointer overflow-hidden rounded-full bg-white/20 touch-none select-none"
               >
                 <div
                   className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-blue-600 to-cyan-400"

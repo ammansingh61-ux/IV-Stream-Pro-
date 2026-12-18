@@ -118,6 +118,18 @@ jobs:
               @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
               @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.pause(); c.resolve(); }); }
               @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.play(); c.resolve(); }); }
+              @PluginMethod public void seekTo(PluginCall c) {
+                  long pos = c.getLong("positionMs", 0L);
+                  getActivity().runOnUiThread(() -> {
+                      if (player != null) player.seekTo(pos);
+                      c.resolve();
+                  });
+              }
+              @PluginMethod public void getPosition(PluginCall c) {
+                  long pos = player != null ? player.getCurrentPosition() : 0L;
+                  long dur = player != null ? player.getDuration() : 0L;
+                  c.resolve(new JSObject().put("position", pos).put("duration", dur));
+              }
               @PluginMethod public void setResizeMode(PluginCall c) {
                   String m = c.getString("mode", "fit");
                   getActivity().runOnUiThread(() -> {

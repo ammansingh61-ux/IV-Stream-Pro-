@@ -1,4 +1,4 @@
-name: Build NexaPlay APK
+name: Build iMStream APK
 
 on:
   push:
@@ -22,19 +22,20 @@ jobs:
           npm install --legacy-peer-deps
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets capacitor-video-player sharp --legacy-peer-deps
           npm run build
-
-      - name: Generate Crisp 1024x1024 Icon
+      - name: Prepare Fiery iMStream Icon
         run: |
           mkdir -p assets
-          if [ -f "public/icon.svg" ]; then
-            node -e "const sharp = require('sharp'); sharp('public/icon.svg').resize(1024, 1024).png().toFile('assets/icon.png').then(() => console.log('Icon generated'));"
+          if [ -f "icon.png" ]; then
+            node -e "const sharp = require('sharp'); sharp('icon.png').extract({ left: 140, top: 140, width: 744, height: 744 }).resize(1024, 1024).png().toFile('assets/icon.png').then(() => console.log('Fiery icon ready'));"
+          elif [ -f "public/icon.svg" ]; then
+            node -e "const sharp = require('sharp'); sharp('public/icon.svg').resize(1024, 1024).png().toFile('assets/icon.png');"
           fi
       - name: Create Config, Add Android, and Enable PiP
         run: |
           cat << 'EOF' > capacitor.config.json
           {
-            "appId": "com.nexaplay.mediaplayer",
-            "appName": "NexaPlay",
+            "appId": "com.imstream.mediaplayer",
+            "appName": "iMStream",
             "webDir": "dist",
             "server": {
               "androidScheme": "http",
@@ -64,5 +65,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NexaPlay-APK
+          name: iMStream-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk

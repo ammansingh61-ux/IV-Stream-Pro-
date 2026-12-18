@@ -46,15 +46,9 @@ export function HeaderBar({
           className="inline-flex items-center gap-2.5 font-display text-lg sm:text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md"
         >
           <img
-            src="/icon.png"
+            src="./icon.png"
             alt="iMStream"
-            onError={(e) => {
-              if (!e.currentTarget.dataset.fallback) {
-                e.currentTarget.dataset.fallback = '1';
-                e.currentTarget.src = '/icon.svg';
-              }
-            }}
-            className="w-8 h-8 rounded-lg object-cover shrink-0"
+            className="w-8 h-8 rounded-lg object-cover shadow-md"
           />
           <span>
             iM<span className="text-sky-400">Stream</span>

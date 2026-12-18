@@ -33,6 +33,13 @@ body.player-active,
   background-color: transparent !important;
 }
 
+body.player-active .app-layout-wrapper,
+body.player-active header,
+body.player-active main,
+body.player-active nav.mobile-bottom-nav {
+  display: none !important;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

@@ -1471,7 +1471,8 @@ export default function App() {
         playingState ? 'bg-transparent' : 'bg-[#06070A]'
       } text-slate-100`}
     >
-      {!playingState && (
+      {/* Main app layout wrapper - hidden while Video Player is active so nothing bleeds through */}
+      <div className={`app-layout-wrapper ${playingState ? 'hidden' : ''}`}>
         <HeaderBar
           activeTab={activeTab}
           onSelectTab={(tab) => handleNavigateTab(tab)}
@@ -1485,177 +1486,77 @@ export default function App() {
           onOpenSearch={() => setSearchOpen(true)}
           onOpenSettings={() => setAppMenuOpen(true)}
         />
-      )}
 
-      {syncStatus && (
-        <div
-          className={`pointer-events-none fixed left-1/2 z-40 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 ${
-            Capacitor.isNativePlatform() ? 'top-24' : 'top-[4.25rem]'
-          }`}
-        >
-          {syncStatus.error ? (
-            <div className="pointer-events-auto rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                  <span className="truncate font-medium">{syncStatus.error}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSyncStatus(null);
-                      setConnectModalTab('xtream');
-                    }}
-                    className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/40"
-                  >
-                    Retry
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSyncStatus(null)}
-                    aria-label="Dismiss error"
-                    className="flex h-6 w-6 items-center justify-center rounded-lg text-rose-300 hover:bg-white/10"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : syncStatus.completed ? (
-            <div className="pointer-events-auto rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                  <span className="truncate font-semibold">
-                    Playlist Ready (100%)
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearSyncDoneTimer();
-                    setSyncStatus(null);
-                  }}
-                  aria-label="Dismiss notification"
-                  className="flex h-6 w-6 items-center justify-center rounded-lg text-emerald-300 hover:bg-white/10"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div className="h-full w-full rounded-full bg-emerald-400" />
-              </div>
-            </div>
+        <main className={Capacitor.isNativePlatform() ? 'pb-32' : undefined}>
+          {settingsOpen ? (
+            <SettingsView
+              settings={settings}
+              onUpdateSettings={setSettings}
+              activePlaylist={activePlaylist}
+              items={items}
+              modification={activeModification}
+              onUpdateModification={handleUpdateModification}
+              onClearWatchHistory={() => setWatchHistory([])}
+              onRefreshPlaylist={handleQuickRefreshActivePlaylist}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+              onOpenSourcesModal={() => setConnectModalTab('manage')}
+              onClose={() => setSettingsOpen(false)}
+              initialSection={settingsInitialSection}
+              onRegisterBackHandler={handleRegisterSettingsBackHandler}
+            />
+          ) : activeTab === 'home' ? (
+            <HomeView
+              activePlaylist={activePlaylist}
+              items={items}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
+              watchHistory={watchHistory}
+              settings={settings}
+              modification={activeModification}
+              onPlayMedia={(item) => {
+                if (item.type === 'series') setDetailItem(item);
+                else handlePlayMedia(item);
+              }}
+              onPlayFeatured={handlePlayFeatured}
+              onNavigateTab={handleNavigateTab}
+              onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+              onRefreshPlaylist={handleQuickRefreshActivePlaylist}
+              isRefreshingPlaylist={isRefreshingPlaylist}
+            />
           ) : (
-            <div className="pointer-events-auto rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-2.5 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-blue-400" />
-                  <span className="truncate font-semibold">
-                    {syncStatus.stage} {syncStatus.percent}%
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCancelBackgroundSync}
-                  className="shrink-0 rounded-lg border border-blue-400/30 bg-blue-600/20 px-2.5 py-1 text-[11px] font-semibold text-blue-100 hover:bg-blue-600/35"
-                >
-                  Cancel
-                </button>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-300"
-                  style={{ width: `${Math.max(4, Math.min(100, syncStatus.percent))}%` }}
-                />
-              </div>
-            </div>
+            <MediaCatalogView
+              mode={activeTab}
+              activePlaylist={activePlaylist}
+              items={items}
+              selectedCategoryId={selectedCategoryId}
+              onSelectCategoryId={handleSelectCatalogCategory}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
+              onHideChannel={handleHideChannel}
+              settings={settings}
+              modification={activeModification}
+              onPlayMedia={(item) => handlePlayMedia(item)}
+              onSelectMovie={(item) => setDetailItem(item)}
+              onSelectSeries={(item) => setDetailItem(item)}
+              onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+              movieSyncLoading={movieSyncState.loading}
+              loadingMovieCategoryId={movieSyncState.loadingCategoryId}
+              movieSyncStatusText={movieSyncState.statusText}
+              movieSyncError={movieSyncState.error}
+              onSyncMovies={() => void handleSyncMovies()}
+              onDismissMovieSyncError={() =>
+                setMovieSyncState((prev) => ({ ...prev, error: null }))
+              }
+            />
           )}
-        </div>
-      )}
+        </main>
 
-      <main className={Capacitor.isNativePlatform() ? 'pb-32' : undefined}>
-        {settingsOpen ? (
-          <SettingsView
-            settings={settings}
-            onUpdateSettings={setSettings}
-            activePlaylist={activePlaylist}
-            items={items}
-            modification={activeModification}
-            onUpdateModification={handleUpdateModification}
-            onClearWatchHistory={() => setWatchHistory([])}
-            onRefreshPlaylist={handleQuickRefreshActivePlaylist}
-            onExportBackup={handleExportBackup}
-            onImportBackup={handleImportBackup}
-            onOpenSourcesModal={() => setConnectModalTab('manage')}
-            onClose={() => setSettingsOpen(false)}
-            initialSection={settingsInitialSection}
-            onRegisterBackHandler={handleRegisterSettingsBackHandler}
-          />
-        ) : activeTab === 'home' ? (
-          <HomeView
-            activePlaylist={activePlaylist}
-            items={items}
-            favorites={favorites}
-            onToggleFavorite={handleToggleFavorite}
-            watchHistory={watchHistory}
-            settings={settings}
-            modification={activeModification}
-            onPlayMedia={(item) => {
-              if (item.type === 'series') setDetailItem(item);
-              else handlePlayMedia(item);
-            }}
-            onPlayFeatured={handlePlayFeatured}
-            onNavigateTab={handleNavigateTab}
-            onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
-            onRefreshPlaylist={handleQuickRefreshActivePlaylist}
-            isRefreshingPlaylist={isRefreshingPlaylist}
-          />
-        ) : (
-          <MediaCatalogView
-            mode={activeTab}
-            activePlaylist={activePlaylist}
-            items={items}
-            selectedCategoryId={selectedCategoryId}
-            onSelectCategoryId={handleSelectCatalogCategory}
-            favorites={favorites}
-            onToggleFavorite={handleToggleFavorite}
-            onHideChannel={handleHideChannel}
-            settings={settings}
-            modification={activeModification}
-            onPlayMedia={(item) => handlePlayMedia(item)}
-            onSelectMovie={(item) => setDetailItem(item)}
-            onSelectSeries={(item) => setDetailItem(item)}
-            onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
-            movieSyncLoading={movieSyncState.loading}
-            loadingMovieCategoryId={movieSyncState.loadingCategoryId}
-            movieSyncStatusText={movieSyncState.statusText}
-            movieSyncError={movieSyncState.error}
-            onSyncMovies={() => void handleSyncMovies()}
-            onDismissMovieSyncError={() =>
-              setMovieSyncState((prev) => ({ ...prev, error: null }))
-            }
-          />
-        )}
-      </main>
-
-      {exitToastVisible && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none fixed bottom-28 left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-md whitespace-nowrap"
-        >
-          Press back again to exit
-        </div>
-      )}
-
-      {!playingState && (
         <MobileBottomNav
           activeTab={activeTab}
           onSelectTab={(tab) => handleNavigateTab(tab)}
         />
-      )}
+      </div>
 
       {appMenuOpen && (
         <AppMenuModal

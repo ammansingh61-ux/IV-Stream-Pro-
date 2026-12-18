@@ -468,15 +468,9 @@ export function AppMenuModal({
                 <>
                   <div className="flex items-center gap-4 rounded-2xl border border-white/8 bg-[#141822] p-4">
                     <img
-                      src="/icon.png"
+                      src="./icon.png"
                       alt="iMStream logo"
-                      onError={(e) => {
-                        if (!e.currentTarget.dataset.fallback) {
-                          e.currentTarget.dataset.fallback = '1';
-                          e.currentTarget.src = '/icon.svg';
-                        }
-                      }}
-                      className="h-14 w-14 rounded-lg object-cover shrink-0"
+                      className="h-14 w-14 rounded-lg object-cover shrink-0 shadow-md"
                     />
                     <div>
                       <h4 className="font-display text-xl font-bold text-white">

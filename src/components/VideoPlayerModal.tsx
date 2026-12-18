@@ -3019,6 +3019,11 @@ export function VideoPlayerModal({
         className="hidden"
       />
 
+      {/* Clean dark top status-bar spacer in Portrait mode */}
+      {isPortraitLayout && !multiViewOpen && (
+        <div className="h-8 shrink-0 bg-[#09090b]" />
+      )}
+
       {/* Video Stage (16:9 top box in Portrait, Fullscreen in Landscape, 2x2 Grid in MultiView) */}
       <div
         className={
@@ -3027,7 +3032,7 @@ export function VideoPlayerModal({
                 Capacitor.isNativePlatform() ? 'pt-10' : 'pt-1'
               }`
             : isPortraitLayout
-              ? `relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden touch-none mt-8 ${
+              ? `relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden touch-none ${
                   Capacitor.isNativePlatform() && !multiViewOpen ? 'bg-transparent' : 'bg-[#09090b]'
                 }`
               : `relative flex-1 flex items-center justify-center overflow-hidden touch-none ${
@@ -3359,41 +3364,29 @@ export function VideoPlayerModal({
           </div>
         )}
 
-        {/* Portrait Top Compact Controls on Video Container */}
+        {/* Floating Back and Settings buttons on Portrait 16:9 Cutout */}
         {isPortraitLayout && !multiViewOpen && (
           <div
             data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-3 pt-2 pb-6 bg-gradient-to-b from-black/70 via-black/30 to-transparent pointer-events-auto"
+            className="absolute top-0 inset-x-0 z-30 flex items-center justify-between p-3 pointer-events-auto"
           >
             <button
               type="button"
               onClick={stopPlayback}
               aria-label="Back"
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 backdrop-blur-sm shadow-md transition-transform active:scale-95"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 backdrop-blur-sm shadow-md transition-transform active:scale-95"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
-            <div
-              className={`flex items-center gap-1.5 transition-opacity duration-200 ${
-                barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-              }`}
+            <button
+              type="button"
+              onClick={() => openTracksDialog('video')}
+              aria-label="Player Settings"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 backdrop-blur-sm shadow-md transition-transform active:scale-95"
             >
-              {item.type === 'live' && !catchupOverrideUrl && (
-                <span className="inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[11px] font-bold text-rose-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
-                  LIVE
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => openTracksDialog('video')}
-                aria-label="Player Settings"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 backdrop-blur-sm"
-              >
-                <Settings className="h-4 w-4" />
-              </button>
-            </div>
+              <Settings className="h-4 w-4" />
+            </button>
           </div>
         )}
 
@@ -4132,13 +4125,13 @@ export function VideoPlayerModal({
             </div>
           )}
 
-          {/* Sleek Horizontally Scrollable Control Toolbar (never clips icons on narrow screens) */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap border-b border-white/10 bg-[#0F131C] px-3 py-2">
+          {/* Sleek Horizontally Scrollable Control Toolbar (fits all 7 buttons without clipping) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap border-b border-white/10 bg-[#0F131C] px-2.5 py-2">
             <button
               type="button"
               onClick={togglePlay}
               aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 active:scale-95"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 active:scale-95"
             >
               {isPlaying ? (
                 <Pause className="h-4 w-4 fill-current" />
@@ -4153,7 +4146,7 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={() => seekBy(-10)}
                   aria-label="Rewind 10s"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
                 >
                   <RotateCcw className="h-4 w-4" />
                 </button>
@@ -4161,7 +4154,7 @@ export function VideoPlayerModal({
                   type="button"
                   onClick={() => seekBy(10)}
                   aria-label="Forward 10s"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
                 >
                   <RotateCw className="h-4 w-4" />
                 </button>
@@ -4172,7 +4165,7 @@ export function VideoPlayerModal({
               type="button"
               onClick={toggleMute}
               aria-label={isMuted ? 'Unmute' : 'Mute'}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
             >
               {isMuted ? (
                 <VolumeX className="h-4 w-4 text-rose-400" />
@@ -4185,7 +4178,7 @@ export function VideoPlayerModal({
               type="button"
               onClick={cycleAspectMode}
               aria-label="Aspect Ratio"
-              className="flex h-11 shrink-0 px-3 items-center justify-center gap-1.5 rounded-xl bg-white/8 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
+              className="flex h-10 shrink-0 px-2.5 items-center justify-center gap-1 rounded-xl bg-white/8 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
             >
               <Scaling className="h-4 w-4 text-blue-400" />
               <span>{ASPECT_MODES.find((m) => m.id === aspectMode)?.shortLabel ?? 'Fit'}</span>
@@ -4196,7 +4189,7 @@ export function VideoPlayerModal({
               onClick={togglePiP}
               aria-label="Picture in Picture"
               title="Picture-in-Picture"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
             >
               <PictureInPicture2 className="h-4 w-4" />
             </button>
@@ -4206,7 +4199,7 @@ export function VideoPlayerModal({
               onClick={handleOpenMultiView}
               aria-label="MultiView"
               title="Open MultiView"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
             >
               <LayoutGrid className="h-4 w-4 text-blue-400" />
             </button>
@@ -4216,7 +4209,7 @@ export function VideoPlayerModal({
               onClick={() => openTracksDialog('text')}
               aria-label="Subtitles and Tracks"
               title="Audio & Subtitles"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
             >
               <Captions className="h-4 w-4" />
             </button>
@@ -4226,7 +4219,7 @@ export function VideoPlayerModal({
               onClick={() => void toggleFullscreen()}
               aria-label="Rotate to Landscape Fullscreen"
               title="Landscape Fullscreen"
-              className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600/20 border border-blue-500/40 px-3 text-xs font-semibold text-blue-300 hover:bg-blue-600/35 whitespace-nowrap ml-auto"
+              className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl bg-blue-600/20 border border-blue-500/40 px-2.5 text-xs font-semibold text-blue-300 hover:bg-blue-600/35 whitespace-nowrap"
             >
               <Maximize className="h-4 w-4" />
               <span>Full</span>

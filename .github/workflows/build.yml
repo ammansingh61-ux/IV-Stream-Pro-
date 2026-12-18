@@ -15,31 +15,31 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - name: Install and Build Web
-        run: |
-          npm install --legacy-peer-deps
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets sharp --legacy-peer-deps
-          npm run build
-      - name: Prepare Icon and Android Project
+      - name: Prepare Icon and Build Web
         run: |
           mkdir -p assets public
           SRC=$(find . -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
           if [ -n "$SRC" ]; then
-            cp "$SRC" public/icon.png
-            node -e "const s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=Math.round(z*0.14);await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toFile('assets/icon-only.png');await s('assets/icon-only.png').toFile('assets/icon-foreground.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');})();"
+            npm install sharp --no-save
+            node -e "const s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=Math.round(z*0.14);await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toFile('assets/icon-only.png');await s('assets/icon-only.png').toFile('assets/icon-foreground.png');await s('assets/icon-only.png').toFile('public/icon.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');})();"
           fi
+          npm install --legacy-peer-deps
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets --legacy-peer-deps
+          npm run build
+      - name: Add Android and Native ExoPlayer Bridge
+        run: |
           printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android || true
-      - name: Add Native ExoPlayer and Volume Bridge
-        run: |
           python3 -c '
+          import re
           g = open("android/app/build.gradle").read()
           deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"androidx.media3:media3-ui:1.4.1\""
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
           p = "android/app/src/main/AndroidManifest.xml"
           ms = open(p).read()
-          open(p, "w").write(ms.replace("android:launchMode=\"singleTask\"", "android:launchMode=\"singleTask\" android:supportsPictureInPicture=\"true\"", 1))
+          ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
+          open(p, "w").write(ms)
           '
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
           package com.imstream.mediaplayer;
@@ -57,7 +57,7 @@ jobs:
           import android.view.*;
           import android.widget.FrameLayout;
           import androidx.core.view.*;
-          import androidx.media3.common.MediaItem;
+          import androidx.media3.common.*;
           import androidx.media3.datasource.DefaultHttpDataSource;
           import androidx.media3.exoplayer.*;
           import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -95,6 +95,10 @@ jobs:
                   Double d = c.getDouble("positionMs"); if (d == null) d = c.getDouble("position");
                   long pos = d != null ? d.longValue() : 0L;
                   getActivity().runOnUiThread(() -> { if (player != null) player.seekTo(pos); c.resolve(); });
+              }
+              @PluginMethod public void setSpeed(PluginCall c) {
+                  Double s = c.getDouble("speed", 1.0);
+                  getActivity().runOnUiThread(() -> { if (player != null) player.setPlaybackSpeed(s.floatValue()); c.resolve(); });
               }
               @PluginMethod public void getPosition(PluginCall c) { getActivity().runOnUiThread(() -> { c.resolve(new JSObject().put("positionMs", player != null ? player.getCurrentPosition() : 0L).put("durationMs", player != null && player.getDuration() > 0 ? player.getDuration() : 0L)); }); }
               @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }

@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Captions,
   Check,
   ChevronRight,
   Copy,
@@ -34,7 +35,7 @@ import {
   subscribeDiagnosticLogs,
   type DiagnosticLogEntry,
 } from '../services/diagnosticService';
-import { getMediaCacheStats } from '../services/iptvService';
+import { getMediaCacheStats, syncPlaylistBackgroundEpg } from '../services/iptvService';
 import type {
   AppSettings,
   CustomGroup,
@@ -44,11 +45,12 @@ import type {
   PlaylistProfile,
 } from '../types/iptv';
 
-type SettingsSection =
+export type SettingsSection =
   | 'overview'
   | 'general'
   | 'playback'
   | 'vod'
+  | 'subtitles_epg'
   | 'behavior'
   | 'diagnostics'
   | 'custom_groups'
@@ -69,6 +71,7 @@ interface SettingsViewProps {
   onImportBackup: (jsonText: string) => void;
   onOpenSourcesModal: () => void;
   onClose: () => void;
+  initialSection?: SettingsSection;
   onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
@@ -121,15 +124,22 @@ export function SettingsView({
   onImportBackup,
   onOpenSourcesModal,
   onClose,
+  initialSection = 'overview',
   onRegisterBackHandler,
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
-  const [section, setSection] = useState<SettingsSection>('overview');
+  const [section, setSection] = useState<SettingsSection>(initialSection);
   const [groupFilterQuery, setGroupFilterQuery] = useState('');
   const [channelPickerQuery, setChannelPickerQuery] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [epgSyncing, setEpgSyncing] = useState(false);
+  const [epgSyncNotice, setEpgSyncNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
 
   // Diagnostics viewer state
   const [diagnosticLogs, setDiagnosticLogs] = useState<DiagnosticLogEntry[]>(() =>
@@ -379,6 +389,7 @@ export function SettingsView({
     general: 'General',
     playback: 'Playback',
     vod: 'V.O.D Preferences',
+    subtitles_epg: 'Subtitles & EPG Settings',
     behavior: 'App Behavior',
     diagnostics: 'Diagnostics & Error Logs',
     custom_groups: 'Custom Live TV Groups',
@@ -449,6 +460,12 @@ export function SettingsView({
                   title: 'V.O.D',
                   subtitle: 'Resume progress, continue watching & history',
                   icon: Film,
+                },
+                {
+                  id: 'subtitles_epg' as SettingsSection,
+                  title: 'Subtitles & EPG Settings',
+                  subtitle: 'OpenSubtitles API key & XMLTV guide sync',
+                  icon: Captions,
                 },
                 {
                   id: 'behavior' as SettingsSection,
@@ -554,7 +571,7 @@ export function SettingsView({
           <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
             <ToggleRow
               label="Auto-Update Playlist on Startup"
-              description="Automatically sync your active M3U URL or Xtream portal when opening NexaPlay."
+              description="Automatically sync your active M3U URL or Xtream portal when opening iMStream."
               checked={settings.autoUpdateOnLaunch}
               onChange={(val) => onUpdateSettings({ ...settings, autoUpdateOnLaunch: val })}
             />
@@ -844,12 +861,83 @@ export function SettingsView({
         </div>
       )}
 
+      {section === 'subtitles_epg' && (
+        <div className="space-y-6">
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3">
+            <div>
+              <label
+                htmlFor="subtitles-epg-api-key"
+                className="block text-sm font-semibold text-white"
+              >
+                OpenSubtitles API Key (Optional)
+              </label>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Optional personal API key for OpenSubtitles REST API v1 in native app mode. Built-in public subtitle search works automatically even when left blank.
+              </p>
+            </div>
+            <input
+              id="subtitles-epg-api-key"
+              type="password"
+              value={settings.openSubtitlesApiKey || ''}
+              onChange={(e) =>
+                onUpdateSettings({
+                  ...settings,
+                  openSubtitlesApiKey: e.target.value,
+                })
+              }
+              placeholder="Paste OpenSubtitles API key (optional)"
+              className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#171A24] px-3.5 font-mono text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-4">
+            <div>
+              <h3 className="font-display text-base font-semibold text-white">
+                Electronic Program Guide (EPG) Sync
+              </h3>
+              <p className="text-xs text-slate-400">
+                iMStream loads live Short EPG instantly on channel switch and caches full XMLTV schedules locally for fast browsing.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={epgSyncing}
+                onClick={async () => {
+                  setEpgSyncing(true);
+                  setEpgSyncNotice(null);
+                  try {
+                    const res = await syncPlaylistBackgroundEpg(activePlaylist, undefined, true);
+                    setEpgSyncNotice(
+                      res.channelCount > 0
+                        ? `XMLTV cache updated for ${res.channelCount.toLocaleString()} channels.`
+                        : 'No XMLTV feed returned by this playlist; Live Short EPG remains active.'
+                    );
+                  } catch {
+                    setEpgSyncNotice('Could not refresh XMLTV EPG feed.');
+                  } finally {
+                    setEpgSyncing(false);
+                  }
+                }}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${epgSyncing ? 'animate-spin' : ''}`} />
+                <span>{epgSyncing ? 'Syncing XMLTV EPG...' : 'Refresh XMLTV EPG Now'}</span>
+              </button>
+            </div>
+            {epgSyncNotice && (
+              <p className="text-xs font-medium text-blue-400">{epgSyncNotice}</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {section === 'behavior' && (
         <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-4">
           <div>
             <p className="text-sm font-semibold text-white">Startup Section</p>
             <p className="text-xs text-slate-400">
-              Choose which screen opens automatically when you launch NexaPlay.
+              Choose which screen opens automatically when you launch iMStream.
             </p>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">

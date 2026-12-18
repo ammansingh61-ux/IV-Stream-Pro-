@@ -1191,7 +1191,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`NexaPlay server listening on http://localhost:${PORT}`);
+    console.log(`iMStream server listening on http://localhost:${PORT}`);
   });
 }
 

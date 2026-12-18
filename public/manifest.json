@@ -1,6 +1,6 @@
 {
-  "name": "NexaPlay: IPTV & Media Player",
-  "short_name": "NexaPlay",
+  "name": "iMStream: IPTV & Media Player",
+  "short_name": "iMStream",
   "description": "M3U, M3U8, and Xtream Codes IPTV & Media Player with Live TV, EPG, MultiView, VOD Movies, and TV Shows.",
   "start_url": "/",
   "display": "standalone",

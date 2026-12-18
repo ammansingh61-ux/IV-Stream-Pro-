@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
+import { AppMenuModal, type SettingsJumpSection } from './components/AppMenuModal';
 import { HeaderBar } from './components/HeaderBar';
 import { HomeView } from './components/HomeView';
 import { MediaCatalogView } from './components/MediaCatalogView';
@@ -9,7 +10,7 @@ import { MediaDetailModal } from './components/MediaDetailModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { PlaylistModal } from './components/PlaylistModal';
 import { SearchModal } from './components/SearchModal';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsSection } from './components/SettingsView';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { useDpadNavigation } from './utils/useDpadNavigation';
 import {
@@ -129,7 +130,10 @@ export default function App() {
 
   const [items, setItems] = useState<MediaItem[]>(STARTER_MEDIA_ITEMS);
   const [activeTab, setActiveTab] = useState<NavTab>(() => settings.startupTab || 'home');
+  const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] =
+    useState<SettingsSection>('overview');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
 
   const [favorites, setFavorites] = useState<Set<string>>(() => {
@@ -177,6 +181,7 @@ export default function App() {
     error: null,
   });
   const playerBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const appMenuBackHandlerRef = useRef<(() => boolean) | null>(null);
   const settingsBackHandlerRef = useRef<(() => boolean) | null>(null);
   const playlistBackHandlerRef = useRef<(() => boolean) | null>(null);
   const backActionRef = useRef<() => void>(() => {});
@@ -649,7 +654,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nexaplay-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `imstream-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1347,6 +1352,13 @@ export default function App() {
     []
   );
 
+  const handleRegisterAppMenuBackHandler = useCallback(
+    (handler: (() => boolean) | null) => {
+      appMenuBackHandlerRef.current = handler;
+    },
+    []
+  );
+
   const handleRegisterSettingsBackHandler = useCallback(
     (handler: (() => boolean) | null) => {
       settingsBackHandlerRef.current = handler;
@@ -1366,7 +1378,12 @@ export default function App() {
     if (playingState && playerBackHandlerRef.current?.()) {
       return;
     }
-    // 2 (App-level modals & sub-sheets): PlaylistModal, SearchModal, MediaDetailModal
+    // 2 (App-level modals & sub-sheets): AppMenu, PlaylistModal, SearchModal, MediaDetailModal
+    if (appMenuOpen) {
+      if (appMenuBackHandlerRef.current?.()) return;
+      setAppMenuOpen(false);
+      return;
+    }
     if (connectModalTab !== null) {
       if (playlistBackHandlerRef.current?.()) return;
       setConnectModalTab(null);
@@ -1447,7 +1464,7 @@ export default function App() {
         }}
         onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
         onOpenSearch={() => setSearchOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => setAppMenuOpen(true)}
       />
 
       {syncStatus && (
@@ -1553,6 +1570,7 @@ export default function App() {
             onImportBackup={handleImportBackup}
             onOpenSourcesModal={() => setConnectModalTab('manage')}
             onClose={() => setSettingsOpen(false)}
+            initialSection={settingsInitialSection}
             onRegisterBackHandler={handleRegisterSettingsBackHandler}
           />
         ) : activeTab === 'home' ? (
@@ -1616,6 +1634,20 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={(tab) => handleNavigateTab(tab)}
       />
+
+      {appMenuOpen && (
+        <AppMenuModal
+          activePlaylistName={activePlaylist.name}
+          onClose={() => setAppMenuOpen(false)}
+          onManagePlaylists={() => setConnectModalTab('manage')}
+          onOpenConnectSource={() => setConnectModalTab('xtream')}
+          onOpenSettingsSection={(sec: SettingsJumpSection) => {
+            setSettingsInitialSection(sec);
+            setSettingsOpen(true);
+          }}
+          onRegisterBackHandler={handleRegisterAppMenuBackHandler}
+        />
+      )}
 
       {connectModalTab && (
         <PlaylistModal

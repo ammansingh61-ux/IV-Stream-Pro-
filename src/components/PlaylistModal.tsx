@@ -499,7 +499,7 @@ export function PlaylistModal({
       }`}
       role="dialog"
       aria-modal="true"
-      aria-label="NexaPlay — Connect Streaming Source"
+      aria-label="iMStream — Connect Streaming Source"
     >
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#0D1017] shadow-2xl">
         {/* Compact Top Bar: Tabs + Close (X) */}

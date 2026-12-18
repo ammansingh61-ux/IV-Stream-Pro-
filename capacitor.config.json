@@ -1,6 +1,6 @@
 {
-  "appId": "com.nexaplay.mediaplayer",
-  "appName": "NexaPlay",
+  "appId": "com.imstream.mediaplayer",
+  "appName": "iMStream",
   "webDir": "dist",
   "server": {
     "androidScheme": "http",

@@ -122,7 +122,7 @@ export function initDiagnostics(): void {
     logDiagnostic('error', 'unhandledrejection', msg, formatUnknown(reason));
   });
 
-  logDiagnostic('info', 'startup', 'NexaPlay diagnostics initialized');
+  logDiagnostic('info', 'startup', 'iMStream diagnostics initialized');
 }
 
 export function buildDiagnosticReport(params: {
@@ -140,7 +140,7 @@ export function buildDiagnosticReport(params: {
   };
 }): string {
   const header = [
-    '=== NexaPlay Diagnostic Report ===',
+    '=== iMStream Diagnostic Report ===',
     `Generated: ${new Date().toISOString()}`,
     `Platform: ${params.platformLabel}`,
     `HTTP Transport: ${params.capacitorHttpLabel}`,

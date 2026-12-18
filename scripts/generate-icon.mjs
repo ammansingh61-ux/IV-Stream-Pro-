@@ -46,7 +46,7 @@ async function generateIcons() {
     .png({ compressionLevel: 9 })
     .toFile(path.join(publicDir, 'icon-192.png'));
 
-  console.log('Generated crisp NexaPlay PNG icons in assets/ and public/.');
+  console.log('Generated crisp iMStream PNG icons in assets/ and public/.');
 }
 
 generateIcons().catch((err) => {

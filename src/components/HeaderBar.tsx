@@ -46,12 +46,18 @@ export function HeaderBar({
           className="inline-flex items-center gap-2.5 font-display text-lg sm:text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md"
         >
           <img
-            src="/icon.svg"
-            alt="NexaPlay logo"
-            className="h-9 w-9 rounded-xl shrink-0"
+            src="/icon.png"
+            alt="iMStream logo"
+            onError={(e) => {
+              if (!e.currentTarget.dataset.fallback) {
+                e.currentTarget.dataset.fallback = '1';
+                e.currentTarget.src = '/icon.svg';
+              }
+            }}
+            className="h-9 w-9 rounded-lg object-cover shrink-0"
           />
           <span>
-            Nexa<span className="text-sky-400">Play</span>
+            iM<span className="text-sky-400">Stream</span>
           </span>
         </button>
 
@@ -88,17 +94,17 @@ export function HeaderBar({
         </div>
       </div>
 
-      {/* Workspace Control Strip: Playlist Switcher (when >1) + Master Search + Sources + Settings */}
+      {/* Workspace Control Strip: Playlist Switcher + Unclipped Master Search + Sources + App Menu */}
       <div className="border-t border-white/6 bg-[#0B0D13]">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap sm:gap-3 sm:px-6">
+          <div className="order-1 flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
             {playlists.length > 1 ? (
-              <div className="relative inline-flex items-center">
+              <div className="relative inline-flex w-full sm:w-auto items-center">
                 <select
                   aria-label="Active Playlist"
                   value={activePlaylist.id}
                   onChange={(e) => onSwitchPlaylist(e.target.value)}
-                  className="appearance-none min-h-[40px] max-w-[175px] sm:max-w-[280px] truncate rounded-lg border border-white/10 bg-[#131620] py-1.5 pl-3 pr-8 text-sm font-medium text-white transition-colors hover:border-white/20 focus:border-blue-500 focus:outline-none cursor-pointer"
+                  className="appearance-none min-h-[40px] w-full sm:w-auto sm:max-w-[260px] truncate rounded-lg border border-white/10 bg-[#131620] py-1.5 pl-3 pr-8 text-sm font-medium text-white transition-colors hover:border-white/20 focus:border-blue-500 focus:outline-none cursor-pointer"
                 >
                   {playlists.map((pl) => (
                     <option key={pl.id} value={pl.id} className="bg-[#11131A] text-white">
@@ -119,22 +125,24 @@ export function HeaderBar({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {activeTab === 'home' && (
-              <button
-                type="button"
-                onClick={onOpenSearch}
-                aria-label="Master Search across Live TV, Movies, TV Shows, and Categories"
-                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#131620] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-blue-500/40 hover:bg-[#191D2A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 whitespace-nowrap"
-              >
+          {activeTab === 'home' && (
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              aria-label="Master Search across Live TV, Movies, TV Shows, and Categories"
+              className="order-3 w-full sm:order-2 sm:w-auto sm:flex-1 sm:max-w-md min-w-0 inline-flex min-h-[40px] items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#131620] px-3.5 text-sm font-medium text-slate-300 transition-colors hover:border-blue-500/40 hover:bg-[#191D2A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-2.5">
                 <Search className="h-4 w-4 text-blue-400 shrink-0" />
-                <span>Master Search</span>
-                <span className="hidden lg:inline font-mono text-[11px] text-slate-500">
-                  ⌘K
-                </span>
-              </button>
-            )}
+                <span className="truncate text-slate-400">Master Search...</span>
+              </span>
+              <span className="hidden lg:inline font-mono text-[11px] text-slate-500 shrink-0">
+                ⌘K
+              </span>
+            </button>
+          )}
 
+          <div className="order-2 sm:order-3 flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => onOpenConnectModal('manage')}
@@ -148,7 +156,7 @@ export function HeaderBar({
             <button
               type="button"
               onClick={onOpenSettings}
-              aria-label="Open App Configuration and Playlist Modifications"
+              aria-label="Open App menu and Settings"
               className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#131620] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-blue-500/40 hover:bg-[#191D2A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <Settings className="h-4 w-4 text-slate-300" />

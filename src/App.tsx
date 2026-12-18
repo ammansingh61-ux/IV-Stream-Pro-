@@ -11,6 +11,8 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { PlaylistModal } from './components/PlaylistModal';
 import { SearchModal } from './components/SearchModal';
 import { SettingsView, type SettingsSection } from './components/SettingsView';
+import { TrialExpiredGate } from './components/TrialExpiredGate';
+import { TvNavigationRail } from './components/TvNavigationRail';
 import { UpdateAvailableModal } from './components/UpdateAvailableModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { useDpadNavigation } from './utils/useDpadNavigation';
@@ -22,9 +24,7 @@ import {
 } from './data/starterPlaylist';
 import {
   connectXtreamLiveFirst,
-  connectXtreamPortal,
   deletePlaylistItemsFromCache,
-  fetchXtreamAllStreams,
   fetchXtreamMoviesStep,
   fetchXtreamSeriesStep,
   fetchXtreamVodStreamsByCategory,
@@ -38,6 +38,7 @@ import {
   syncPlaylistBackgroundEpg,
 } from './services/iptvService';
 import { logDiagnostic } from './services/diagnosticService';
+import { getLicenseStatus, type LicenseStatus } from './services/licenseService';
 import {
   checkForAppUpdate,
   triggerAppUpdateInstall,
@@ -45,6 +46,7 @@ import {
 } from './services/updaterService';
 import { launchExternalVlc } from './utils/m3uParser';
 import type {
+  AppInterfaceLayout,
   AppSettings,
   EpisodeItem,
   FeaturedItem,
@@ -56,6 +58,14 @@ import type {
 } from './types/iptv';
 
 export const CURRENT_APP_VERSION = '1.0.0';
+
+// ============================================================================
+// LIFETIME LICENSE & GUMROAD CHECKOUT CONFIGURATION
+// Paste your live $6.99 product checkout URL and Gumroad Product ID below:
+// ============================================================================
+export const CHECKOUT_URL = 'https://gumroad.com';
+export const GUMROAD_PRODUCT_ID = 'YOUR_PRODUCT_ID';
+export const MASTER_UNLOCK_CODE = 'IMSTREAM-PRO-VIP';
 
 const STORAGE_KEYS = {
   playlists: 'velastream_playlists_v1',
@@ -80,6 +90,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   playerEngine: 'primary',
   forceHlsForLive: false,
   defaultPlayer: 'builtin_auto',
+  interfaceLayout: 'modern_glass',
 };
 
 const EMPTY_MODIFICATION: PlaylistModification = {
@@ -128,10 +139,29 @@ export default function App() {
     [activePlaylistId, playlists]
   );
 
-  const [settings, setSettings] = useState<AppSettings>(() => ({
-    ...DEFAULT_SETTINGS,
-    ...readJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {}),
-  }));
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const saved = readJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {});
+    let storedLayout: AppInterfaceLayout | undefined;
+    try {
+      const rawLayout = localStorage.getItem('imstream_interface_layout');
+      if (
+        rawLayout === 'modern_glass' ||
+        rawLayout === 'tivimate_grid' ||
+        rawLayout === 'cinema_netflix'
+      ) {
+        storedLayout = rawLayout;
+      }
+    } catch {
+      // Ignore storage access failure
+    }
+    return {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      interfaceLayout: saved.interfaceLayout || storedLayout || 'modern_glass',
+    };
+  });
+
+  const interfaceLayout: AppInterfaceLayout = settings.interfaceLayout || 'modern_glass';
 
   const [modificationsMap, setModificationsMap] = useState<
     Record<string, PlaylistModification>
@@ -213,8 +243,28 @@ export default function App() {
   } | null>(null);
   const appToastTimerRef = useRef<number | null>(null);
   const hasRunBootUpdateCheckRef = useRef(false);
+  const hasRunStartupAutoSyncRef = useRef(false);
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus>(() => getLicenseStatus());
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+
+  const refreshLicenseStatus = useCallback(() => {
+    setLicenseStatus(getLicenseStatus());
+  }, []);
 
   useDpadNavigation(Boolean(playingState));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLicenseStatus(getLicenseStatus());
+    }, 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (licenseStatus.isTrialExpired && playingState) {
+      setPlayingState(null);
+    }
+  }, [licenseStatus.isTrialExpired, playingState]);
 
   // Persist lightweight playlist metadata (keep bulky categories in IndexedDB) & settings
   useEffect(() => {
@@ -243,6 +293,14 @@ export default function App() {
 
   useEffect(() => {
     writeJsonSafe(STORAGE_KEYS.settings, settings);
+    try {
+      localStorage.setItem(
+        'imstream_interface_layout',
+        settings.interfaceLayout || 'modern_glass'
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -410,6 +468,7 @@ export default function App() {
     const epMedia: MediaItem = {
       ...seriesItem,
       streamUrl: ep.streamUrl,
+      containerExtension: ep.containerExtension,
       backdrop: ep.thumbnail || seriesItem.backdrop,
     };
     const label = `S${String(ep.seasonNum).padStart(2, '0')}E${String(
@@ -725,21 +784,21 @@ export default function App() {
     }
   };
 
-  const handlePlaylistUpdated = async (
-    updatedProfile: PlaylistProfile,
-    newItems?: MediaItem[]
-  ) => {
-    await savePlaylistCategoriesToCache(updatedProfile.id, updatedProfile.categories);
-    if (Array.isArray(newItems)) {
-      await savePlaylistItemsToCache(updatedProfile.id, newItems);
-    }
-    setPlaylists((prev) =>
-      prev.map((p) => (p.id === updatedProfile.id ? updatedProfile : p))
-    );
-    if (Array.isArray(newItems) && updatedProfile.id === activePlaylist.id) {
-      setItems(newItems);
-    }
-  };
+  const handlePlaylistUpdated = useCallback(
+    async (updatedProfile: PlaylistProfile, newItems?: MediaItem[]) => {
+      await savePlaylistCategoriesToCache(updatedProfile.id, updatedProfile.categories);
+      if (Array.isArray(newItems)) {
+        await savePlaylistItemsToCache(updatedProfile.id, newItems);
+      }
+      setPlaylists((prev) =>
+        prev.map((p) => (p.id === updatedProfile.id ? updatedProfile : p))
+      );
+      if (Array.isArray(newItems) && updatedProfile.id === activePlaylistIdRef.current) {
+        setItems(newItems);
+      }
+    },
+    []
+  );
 
   const handleDeletePlaylist = async (playlistId: string) => {
     await deletePlaylistItemsFromCache(playlistId);
@@ -753,30 +812,51 @@ export default function App() {
     });
   };
 
-  const clearSyncDoneTimer = () => {
+  const clearSyncDoneTimer = useCallback(() => {
     if (syncDoneTimerRef.current) {
       window.clearTimeout(syncDoneTimerRef.current);
       syncDoneTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const showPlaylistReadyToast = () => {
-    clearSyncDoneTimer();
-    setSyncStatus({
-      stage: 'Playlist Ready',
-      percent: 100,
-      completed: true,
-    });
-    syncDoneTimerRef.current = window.setTimeout(() => {
-      setSyncStatus((curr) => (curr?.completed ? null : curr));
-      syncDoneTimerRef.current = null;
-    }, 3000);
-  };
+  const showAppToast = useCallback(
+    (message: string, variant: 'success' | 'error' = 'success') => {
+      if (appToastTimerRef.current) {
+        window.clearTimeout(appToastTimerRef.current);
+      }
+      setAppToast({ message, variant });
+      appToastTimerRef.current = window.setTimeout(() => {
+        setAppToast(null);
+        appToastTimerRef.current = null;
+      }, 3400);
+    },
+    []
+  );
+
+  const showPlaylistReadyToast = useCallback(
+    (customToastText?: string) => {
+      clearSyncDoneTimer();
+      setSyncStatus({
+        stage: customToastText || 'Playlist updated!',
+        percent: 100,
+        completed: true,
+      });
+      if (customToastText) {
+        showAppToast(customToastText, 'success');
+      }
+      syncDoneTimerRef.current = window.setTimeout(() => {
+        setSyncStatus((curr) => (curr?.completed ? null : curr));
+        syncDoneTimerRef.current = null;
+      }, 3000);
+    },
+    [clearSyncDoneTimer, showAppToast]
+  );
 
   const handleCancelBackgroundSync = () => {
     clearSyncDoneTimer();
     syncAbortRef.current?.abort();
     syncAbortRef.current = null;
+    setIsRefreshingPlaylist(false);
     setSyncStatus(null);
   };
 
@@ -944,19 +1024,29 @@ export default function App() {
     })();
   };
 
-  const handleForceUpdatePlaylist = (targetPlaylist: PlaylistProfile) => {
-    if (targetPlaylist.sourceType === 'starter' || targetPlaylist.sourceType === 'm3u_file') {
-      return;
-    }
+  const syncActiveSource = useCallback(
+    async (
+      targetPlaylist: PlaylistProfile = activePlaylist,
+      options?: { silentIfUnsupported?: boolean }
+    ) => {
+      if (
+        targetPlaylist.sourceType === 'starter' ||
+        targetPlaylist.sourceType === 'm3u_file'
+      ) {
+        if (!options?.silentIfUnsupported) {
+          setConnectModalTab('manage');
+        }
+        return;
+      }
 
-    clearSyncDoneTimer();
-    syncAbortRef.current?.abort();
-    const controller = new AbortController();
-    syncAbortRef.current = controller;
+      clearSyncDoneTimer();
+      syncAbortRef.current?.abort();
+      const controller = new AbortController();
+      syncAbortRef.current = controller;
 
-    setSyncStatus({ stage: `Updating ${targetPlaylist.name}...`, percent: 4 });
+      setIsRefreshingPlaylist(true);
+      setSyncStatus({ stage: 'Syncing playlist...', percent: 4 });
 
-    void (async () => {
       try {
         if (targetPlaylist.sourceType === 'm3u_url' && targetPlaylist.m3uUrl) {
           const parsed = await parseM3USource(
@@ -964,7 +1054,7 @@ export default function App() {
             controller.signal,
             ({ percent, stage }) => {
               if (!controller.signal.aborted) {
-                setSyncStatus({ stage, percent });
+                setSyncStatus({ stage: stage || 'Syncing playlist...', percent });
               }
             }
           );
@@ -977,7 +1067,7 @@ export default function App() {
             counts: parsed.counts,
           };
           await handlePlaylistUpdated(updatedProfile, parsed.items);
-          showPlaylistReadyToast();
+          showPlaylistReadyToast('Playlist updated!');
           void syncPlaylistBackgroundEpg(updatedProfile, controller.signal, true);
           return;
         }
@@ -1000,7 +1090,7 @@ export default function App() {
             controller.signal,
             ({ percent, stage }) => {
               if (!controller.signal.aborted) {
-                setSyncStatus({ stage, percent });
+                setSyncStatus({ stage: stage || 'Syncing playlist...', percent });
               }
             }
           );
@@ -1022,7 +1112,7 @@ export default function App() {
             controller.signal,
             ({ percent, stage }) => {
               if (!controller.signal.aborted) {
-                setSyncStatus({ stage, percent });
+                setSyncStatus({ stage: stage || 'Syncing Movies...', percent });
               }
             }
           );
@@ -1064,7 +1154,7 @@ export default function App() {
             controller.signal,
             ({ percent, stage }) => {
               if (!controller.signal.aborted) {
-                setSyncStatus({ stage, percent });
+                setSyncStatus({ stage: stage || 'Syncing TV Shows...', percent });
               }
             }
           );
@@ -1106,26 +1196,39 @@ export default function App() {
               error: `Live TV updated (${liveItems.length}), but Movies failed: ${moviesStep.error}`,
             });
           } else {
-            showPlaylistReadyToast();
+            showPlaylistReadyToast('Playlist updated!');
           }
           void syncPlaylistBackgroundEpg(finalProfile, controller.signal, true);
         }
       } catch (err) {
         if (controller.signal.aborted) return;
         const msg = err instanceof Error ? err.message : 'Failed to update playlist.';
-        logDiagnostic('error', 'playlist-sync', 'Playlist force-update failed', msg);
+        logDiagnostic('error', 'playlist-sync', 'Playlist sync failed', msg);
         setSyncStatus({
           stage: '',
           percent: 0,
           error: msg,
         });
+        showAppToast(msg, 'error');
       } finally {
+        setIsRefreshingPlaylist(false);
         if (syncAbortRef.current === controller) {
           syncAbortRef.current = null;
         }
       }
-    })();
-  };
+    },
+    [activePlaylist, clearSyncDoneTimer, handlePlaylistUpdated, showAppToast, showPlaylistReadyToast]
+  );
+
+  // Auto-Update Playlist on Startup when enabled in Settings -> General
+  useEffect(() => {
+    if (hasRunStartupAutoSyncRef.current) return;
+    hasRunStartupAutoSyncRef.current = true;
+    if (!settings.autoUpdateOnLaunch) return;
+    if (activePlaylist.sourceType === 'xtream' || activePlaylist.sourceType === 'm3u_url') {
+      void syncActiveSource(activePlaylist, { silentIfUnsupported: true });
+    }
+  }, [activePlaylist, settings.autoUpdateOnLaunch, syncActiveSource]);
 
   const handleStartM3uUrlConnect = (payload: {
     name: string;
@@ -1284,72 +1387,6 @@ export default function App() {
     return [];
   }, [items, playingState]);
 
-  const handleQuickRefreshActivePlaylist = async () => {
-    if (
-      activePlaylist.sourceType === 'starter' ||
-      activePlaylist.sourceType === 'm3u_file'
-    ) {
-      setConnectModalTab('manage');
-      return;
-    }
-
-    setIsRefreshingPlaylist(true);
-    try {
-      if (activePlaylist.sourceType === 'm3u_url' && activePlaylist.m3uUrl) {
-        const parsed = await parseM3USource({
-          url: activePlaylist.m3uUrl,
-          playlistId: activePlaylist.id,
-        });
-        await handlePlaylistUpdated(
-          {
-            ...activePlaylist,
-            lastSynced: Date.now(),
-            categories: parsed.categories,
-            counts: parsed.counts,
-          },
-          parsed.items
-        );
-      } else if (
-        activePlaylist.sourceType === 'xtream' &&
-        activePlaylist.serverUrl &&
-        activePlaylist.username &&
-        activePlaylist.password
-      ) {
-        const conn = await connectXtreamPortal({
-          serverUrl: activePlaylist.serverUrl,
-          username: activePlaylist.username,
-          password: activePlaylist.password,
-        });
-        const updatedBase: PlaylistProfile = {
-          ...activePlaylist,
-          accountInfo: conn.accountInfo,
-          serverInfo: conn.serverInfo,
-          categories: conn.categories,
-          lastSynced: Date.now(),
-        };
-        const { items: refreshedItems, categories } =
-          await fetchXtreamAllStreams(updatedBase);
-        await handlePlaylistUpdated(
-          {
-            ...updatedBase,
-            categories,
-            counts: {
-              live: refreshedItems.filter((i) => i.type === 'live').length,
-              movie: refreshedItems.filter((i) => i.type === 'movie').length,
-              series: refreshedItems.filter((i) => i.type === 'series').length,
-              sports: refreshedItems.filter((i) => i.isSports).length,
-            },
-          },
-          refreshedItems
-        );
-      }
-    } catch {
-      setConnectModalTab('manage');
-    } finally {
-      setIsRefreshingPlaylist(false);
-    }
-  };
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -1398,20 +1435,6 @@ export default function App() {
     []
   );
 
-  const showAppToast = useCallback(
-    (message: string, variant: 'success' | 'error' = 'success') => {
-      if (appToastTimerRef.current) {
-        window.clearTimeout(appToastTimerRef.current);
-      }
-      setAppToast({ message, variant });
-      appToastTimerRef.current = window.setTimeout(() => {
-        setAppToast(null);
-        appToastTimerRef.current = null;
-      }, 3400);
-    },
-    []
-  );
-
   const handleCheckForUpdates = useCallback(
     async (isManual: boolean) => {
       if (isManual) {
@@ -1455,7 +1478,10 @@ export default function App() {
     setUpdateInstallError(null);
     setIsDownloadingUpdate(true);
     try {
-      await triggerAppUpdateInstall(updateModalInfo.apkDownloadUrl);
+      await triggerAppUpdateInstall(
+        updateModalInfo.apkDownloadUrl,
+        updateModalInfo.publishedAt
+      );
       if (!Capacitor.isNativePlatform()) {
         window.setTimeout(() => {
           setIsDownloadingUpdate(false);
@@ -1470,6 +1496,13 @@ export default function App() {
   }, [isDownloadingUpdate, updateModalInfo]);
 
   backActionRef.current = () => {
+    if (licenseStatus.isTrialExpired) {
+      return;
+    }
+    if (upgradeModalOpen) {
+      setUpgradeModalOpen(false);
+      return;
+    }
     if (updateModalInfo !== null) {
       if (!isDownloadingUpdate) {
         setUpdateModalInfo(null);
@@ -1570,8 +1603,8 @@ export default function App() {
   return (
     <div
       className={`min-h-screen app-shell ${
-        playingState ? 'bg-transparent' : 'bg-[#06070A]'
-      } text-slate-100`}
+        interfaceLayout === 'tivimate_grid' ? 'layout-tivimate' : ''
+      } ${playingState ? 'bg-transparent' : 'bg-[#06070A]'} text-slate-100`}
     >
       {syncStatus && (
         <div className="fixed top-10 left-4 right-4 z-[9999] pointer-events-auto">
@@ -1610,7 +1643,7 @@ export default function App() {
                 <div className="flex items-center gap-2 min-w-0">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                   <span className="truncate font-semibold">
-                    Playlist Ready (100%)
+                    {syncStatus.stage || 'Playlist updated!'}
                   </span>
                 </div>
                 <button
@@ -1658,93 +1691,119 @@ export default function App() {
       )}
 
       {/* Main app layout wrapper - hidden while Video Player is active so nothing bleeds through */}
-      <div className={`app-layout-wrapper ${playingState ? 'hidden' : ''}`}>
-        <HeaderBar
-          activeTab={activeTab}
-          onSelectTab={(tab) => handleNavigateTab(tab)}
-          activePlaylist={activePlaylist}
-          playlists={playlists}
-          onSwitchPlaylist={(id) => {
-            setActivePlaylistId(id);
-            setSelectedCategoryId('all');
-          }}
-          onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
-          onOpenSearch={() => setSearchOpen(true)}
-          onOpenSettings={() => setAppMenuOpen(true)}
-        />
+      <div
+        className={`app-layout-wrapper ${playingState ? 'hidden' : ''} ${
+          interfaceLayout === 'tivimate_grid' ? 'flex min-h-screen' : ''
+        }`}
+      >
+        {interfaceLayout === 'tivimate_grid' && (
+          <TvNavigationRail
+            activeTab={activeTab}
+            settingsOpen={settingsOpen}
+            activePlaylist={activePlaylist}
+            onSelectTab={(tab) => handleNavigateTab(tab)}
+            onOpenSearch={() => setSearchOpen(true)}
+            onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+            onOpenSettings={() => setAppMenuOpen(true)}
+          />
+        )}
 
-        <main className={Capacitor.isNativePlatform() ? 'pb-32' : undefined}>
-          {settingsOpen ? (
-            <SettingsView
-              settings={settings}
-              onUpdateSettings={setSettings}
-              activePlaylist={activePlaylist}
-              items={items}
-              modification={activeModification}
-              onUpdateModification={handleUpdateModification}
-              onClearWatchHistory={() => setWatchHistory([])}
-              onRefreshPlaylist={handleQuickRefreshActivePlaylist}
-              onExportBackup={handleExportBackup}
-              onImportBackup={handleImportBackup}
-              onOpenSourcesModal={() => setConnectModalTab('manage')}
-              onClose={() => setSettingsOpen(false)}
-              initialSection={settingsInitialSection}
-              onRegisterBackHandler={handleRegisterSettingsBackHandler}
-              currentAppVersion={CURRENT_APP_VERSION}
-              checkingForUpdate={checkingForUpdate}
-              onCheckForUpdates={() => void handleCheckForUpdates(true)}
-            />
-          ) : activeTab === 'home' ? (
-            <HomeView
-              activePlaylist={activePlaylist}
-              items={items}
-              favorites={favorites}
-              onToggleFavorite={handleToggleFavorite}
-              watchHistory={watchHistory}
-              settings={settings}
-              modification={activeModification}
-              onPlayMedia={(item) => {
-                if (item.type === 'series') setDetailItem(item);
-                else handlePlayMedia(item);
-              }}
-              onPlayFeatured={handlePlayFeatured}
-              onNavigateTab={handleNavigateTab}
-              onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
-              onRefreshPlaylist={handleQuickRefreshActivePlaylist}
-              isRefreshingPlaylist={isRefreshingPlaylist}
-            />
-          ) : (
-            <MediaCatalogView
-              mode={activeTab}
-              activePlaylist={activePlaylist}
-              items={items}
-              selectedCategoryId={selectedCategoryId}
-              onSelectCategoryId={handleSelectCatalogCategory}
-              favorites={favorites}
-              onToggleFavorite={handleToggleFavorite}
-              onHideChannel={handleHideChannel}
-              settings={settings}
-              modification={activeModification}
-              onPlayMedia={(item) => handlePlayMedia(item)}
-              onSelectMovie={(item) => setDetailItem(item)}
-              onSelectSeries={(item) => setDetailItem(item)}
-              onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
-              movieSyncLoading={movieSyncState.loading}
-              loadingMovieCategoryId={movieSyncState.loadingCategoryId}
-              movieSyncStatusText={movieSyncState.statusText}
-              movieSyncError={movieSyncState.error}
-              onSyncMovies={() => void handleSyncMovies()}
-              onDismissMovieSyncError={() =>
-                setMovieSyncState((prev) => ({ ...prev, error: null }))
-              }
+        <div className={interfaceLayout === 'tivimate_grid' ? 'flex-1 min-w-0 flex flex-col' : ''}>
+          <HeaderBar
+            activeTab={activeTab}
+            onSelectTab={(tab) => handleNavigateTab(tab)}
+            activePlaylist={activePlaylist}
+            playlists={playlists}
+            onSwitchPlaylist={(id) => {
+              setActivePlaylistId(id);
+              setSelectedCategoryId('all');
+            }}
+            onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+            onOpenSearch={() => setSearchOpen(true)}
+            onOpenSettings={() => setAppMenuOpen(true)}
+            interfaceLayout={interfaceLayout}
+          />
+
+          <main className={Capacitor.isNativePlatform() ? 'pb-32' : undefined}>
+            {settingsOpen ? (
+              <SettingsView
+                settings={settings}
+                onUpdateSettings={setSettings}
+                activePlaylist={activePlaylist}
+                items={items}
+                modification={activeModification}
+                onUpdateModification={handleUpdateModification}
+                onClearWatchHistory={() => setWatchHistory([])}
+                onRefreshPlaylist={() => void syncActiveSource(activePlaylist)}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+                onOpenSourcesModal={() => setConnectModalTab('manage')}
+                onClose={() => setSettingsOpen(false)}
+                initialSection={settingsInitialSection}
+                onRegisterBackHandler={handleRegisterSettingsBackHandler}
+                currentAppVersion={CURRENT_APP_VERSION}
+                checkingForUpdate={checkingForUpdate}
+                onCheckForUpdates={() => void handleCheckForUpdates(true)}
+                licenseStatus={licenseStatus}
+                onOpenUpgradeGate={() => setUpgradeModalOpen(true)}
+              />
+            ) : activeTab === 'home' ? (
+              <HomeView
+                activePlaylist={activePlaylist}
+                items={items}
+                favorites={favorites}
+                onToggleFavorite={handleToggleFavorite}
+                watchHistory={watchHistory}
+                settings={settings}
+                modification={activeModification}
+                onPlayMedia={(item) => {
+                  if (item.type === 'series') setDetailItem(item);
+                  else handlePlayMedia(item);
+                }}
+                onSelectMedia={(item) => setDetailItem(item)}
+                onPlayFeatured={handlePlayFeatured}
+                onNavigateTab={handleNavigateTab}
+                onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+                onRefreshPlaylist={() => void syncActiveSource(activePlaylist)}
+                isRefreshingPlaylist={isRefreshingPlaylist}
+                interfaceLayout={interfaceLayout}
+              />
+            ) : (
+              <MediaCatalogView
+                mode={activeTab}
+                activePlaylist={activePlaylist}
+                items={items}
+                selectedCategoryId={selectedCategoryId}
+                onSelectCategoryId={handleSelectCatalogCategory}
+                favorites={favorites}
+                onToggleFavorite={handleToggleFavorite}
+                onHideChannel={handleHideChannel}
+                settings={settings}
+                modification={activeModification}
+                onPlayMedia={(item) => handlePlayMedia(item)}
+                onSelectMovie={(item) => setDetailItem(item)}
+                onSelectSeries={(item) => setDetailItem(item)}
+                onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
+                movieSyncLoading={movieSyncState.loading}
+                loadingMovieCategoryId={movieSyncState.loadingCategoryId}
+                movieSyncStatusText={movieSyncState.statusText}
+                movieSyncError={movieSyncState.error}
+                onSyncMovies={() => void handleSyncMovies()}
+                onDismissMovieSyncError={() =>
+                  setMovieSyncState((prev) => ({ ...prev, error: null }))
+                }
+                interfaceLayout={interfaceLayout}
+              />
+            )}
+          </main>
+
+          {interfaceLayout !== 'tivimate_grid' && (
+            <MobileBottomNav
+              activeTab={activeTab}
+              onSelectTab={(tab) => handleNavigateTab(tab)}
             />
           )}
-        </main>
-
-        <MobileBottomNav
-          activeTab={activeTab}
-          onSelectTab={(tab) => handleNavigateTab(tab)}
-        />
+        </div>
       </div>
 
       {appMenuOpen && (
@@ -1778,7 +1837,7 @@ export default function App() {
             setSelectedCategoryId('all');
           }}
           onDeletePlaylist={handleDeletePlaylist}
-          onForceUpdatePlaylist={handleForceUpdatePlaylist}
+          onForceUpdatePlaylist={(pl) => void syncActiveSource(pl)}
           onToggleProxy={handleToggleProxy}
           defaultProxyEnabled={settings.defaultProxyEnabled}
           onRegisterBackHandler={handleRegisterPlaylistBackHandler}
@@ -1838,10 +1897,32 @@ export default function App() {
           update={updateModalInfo}
           isDownloading={isDownloadingUpdate}
           errorMessage={updateInstallError}
-          onUpdateNow={() => void handleUpdateNow()}
+          onInstallUpdate={() => void handleUpdateNow()}
           onLater={() => {
             if (!isDownloadingUpdate) {
               setUpdateModalInfo(null);
+            }
+          }}
+        />
+      )}
+
+      {(licenseStatus.isTrialExpired || upgradeModalOpen) && (
+        <TrialExpiredGate
+          allowDismiss={!licenseStatus.isTrialExpired}
+          remainingLabel={licenseStatus.statusLabel}
+          licenseConfig={{
+            checkoutUrl: CHECKOUT_URL,
+            productId: GUMROAD_PRODUCT_ID,
+            masterUnlockCode: MASTER_UNLOCK_CODE,
+          }}
+          onUnlocked={() => {
+            refreshLicenseStatus();
+            setUpgradeModalOpen(false);
+            showAppToast('Lifetime Pro Unlocked!', 'success');
+          }}
+          onDismiss={() => {
+            if (!licenseStatus.isTrialExpired) {
+              setUpgradeModalOpen(false);
             }
           }}
         />

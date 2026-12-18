@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AppInterfaceLayout,
   AppSettings,
   MediaItem,
   NavTab,
@@ -45,6 +46,7 @@ interface MediaCatalogViewProps {
   movieSyncError?: string | null;
   onSyncMovies?: () => void;
   onDismissMovieSyncError?: () => void;
+  interfaceLayout?: AppInterfaceLayout;
 }
 
 const PAGE_SIZE = 60;
@@ -70,6 +72,7 @@ export function MediaCatalogView({
   movieSyncError = null,
   onSyncMovies,
   onDismissMovieSyncError,
+  interfaceLayout = 'modern_glass',
 }: MediaCatalogViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [categorySearch, setCategorySearch] = useState('');
@@ -577,6 +580,86 @@ export function MediaCatalogView({
                 </div>
               )
             ) : mode === 'live' || mode === 'sports' ? (
+              interfaceLayout === 'tivimate_grid' ? (
+                /* Classic Dark Tivimate EPG-Style Channel List */
+                <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#0A0D14] divide-y divide-white/8">
+                  {displayedItems.map((item, idx) => {
+                    const isFav = favorites.has(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          triggerFavoritePin(item);
+                        }}
+                        className="group flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors hover:bg-[#151D2E]"
+                      >
+                        <button
+                          type="button"
+                          onPointerDown={() => handleCardPointerDown(item)}
+                          onPointerUp={cancelLongPress}
+                          onPointerLeave={cancelLongPress}
+                          onPointerCancel={cancelLongPress}
+                          onClick={() => handleItemAction(item)}
+                          className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-lg px-1 py-1 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                        >
+                          <span className="font-mono text-xs font-bold text-sky-400 tabular-nums w-8 text-right shrink-0">
+                            {item.channelNumber ?? idx + 1}
+                          </span>
+                          <MediaArtwork
+                            src={item.logo}
+                            alt={item.name}
+                            type={item.type}
+                            className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-lg border border-white/10"
+                            imgClassName="h-full w-full object-contain p-1 bg-[#080B10]"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs sm:text-sm font-semibold text-white group-hover:text-sky-300">
+                              {item.name}
+                            </p>
+                            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
+                              <span className="truncate">{item.categoryName}</span>
+                              {item.tvArchive && (
+                                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                                  Catch-Up
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="hidden md:inline-flex items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-300 shrink-0">
+                            LIVE
+                          </span>
+                          <span className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300 group-hover:bg-sky-500 group-hover:text-slate-950 transition-colors">
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                          onClick={() => triggerFavoritePin(item)}
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400 ${
+                            isFav
+                              ? 'text-amber-400 bg-amber-500/15'
+                              : 'text-slate-500 hover:text-amber-300 hover:bg-white/5'
+                          }`}
+                        >
+                          <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-label={`Hide ${item.name}`}
+                          onClick={() => onHideChannel(item.id)}
+                          className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:text-slate-200 hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                        >
+                          <EyeOff className="h-4 w-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
               /* Live Channel List / Cards */
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 sm:gap-3">
                 {displayedItems.map((item) => {
@@ -652,6 +735,7 @@ export function MediaCatalogView({
                   );
                 })}
               </div>
+              )
             ) : (
               /* Poster Grid for Movies & Series */
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">

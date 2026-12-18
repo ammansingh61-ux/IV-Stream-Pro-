@@ -69,3 +69,15 @@ select:focus-visible,
   box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.25);
 }
 
+.layout-tivimate button:focus,
+.layout-tivimate button:focus-visible,
+.layout-tivimate input:focus,
+.layout-tivimate select:focus,
+.layout-tivimate [tabindex]:focus,
+.layout-tivimate [tabindex]:focus-visible {
+  outline: 3px solid #38bdf8 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.3) !important;
+}
+
+

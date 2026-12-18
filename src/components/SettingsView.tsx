@@ -9,11 +9,13 @@ import {
   Check,
   ChevronRight,
   Copy,
+  CreditCard,
   Download,
   Eye,
   EyeOff,
   Film,
   Folder,
+  LayoutGrid,
   ListChecks,
   Pin,
   Play,
@@ -21,6 +23,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Sliders,
   Trash2,
   Trophy,
@@ -36,7 +39,9 @@ import {
   type DiagnosticLogEntry,
 } from '../services/diagnosticService';
 import { getMediaCacheStats, syncPlaylistBackgroundEpg } from '../services/iptvService';
+import type { LicenseStatus } from '../services/licenseService';
 import type {
+  AppInterfaceLayout,
   AppSettings,
   CustomGroup,
   MediaItem,
@@ -76,6 +81,8 @@ interface SettingsViewProps {
   currentAppVersion: string;
   checkingForUpdate?: boolean;
   onCheckForUpdates: () => void;
+  licenseStatus: LicenseStatus;
+  onOpenUpgradeGate: () => void;
 }
 
 function ToggleRow({
@@ -132,6 +139,8 @@ export function SettingsView({
   currentAppVersion,
   checkingForUpdate = false,
   onCheckForUpdates,
+  licenseStatus,
+  onOpenUpgradeGate,
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -442,6 +451,52 @@ export function SettingsView({
 
       {section === 'overview' && (
         <div className="space-y-8">
+          {/* Account & License Card */}
+          <section className="space-y-2.5">
+            <h2 className="px-1 text-sm font-medium text-slate-400">
+              Account &amp; License
+            </h2>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-3xl border border-white/10 bg-[#12141B] px-5 py-4">
+              <div className="flex items-center gap-4 min-w-0">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    licenseStatus.isProUnlocked
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-amber-500/15 text-amber-400'
+                  }`}
+                >
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <span
+                    className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-semibold ${
+                      licenseStatus.isProUnlocked
+                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                        : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {licenseStatus.statusLabel}
+                  </span>
+                  <p className="text-xs text-slate-400">
+                    {licenseStatus.isProUnlocked
+                      ? 'All layouts, unlimited sources, and updates unlocked for life.'
+                      : 'Unlock iMStream Lifetime for $6.99 (valid on up to 3 devices) or enter your key now.'}
+                  </p>
+                </div>
+              </div>
+              {!licenseStatus.isProUnlocked && (
+                <button
+                  type="button"
+                  onClick={onOpenUpgradeGate}
+                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white"
+                >
+                  <CreditCard className="h-4 w-4" />
+                  <span>Activate License Key</span>
+                </button>
+              )}
+            </div>
+          </section>
+
           {/* App Configuration Group (Screenshot 1) */}
           <section className="space-y-2.5">
             <h2 className="px-1 text-sm font-medium text-slate-400">
@@ -452,7 +507,7 @@ export function SettingsView({
                 {
                   id: 'general' as SettingsSection,
                   title: 'General',
-                  subtitle: 'Playlist updates, channel numbers & backup',
+                  subtitle: 'Interface layout, playlist updates, channel numbers & backup',
                   icon: Settings,
                 },
                 {
@@ -605,6 +660,107 @@ export function SettingsView({
 
       {section === 'general' && (
         <div className="space-y-6">
+          {/* Account & License Status */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-3xl border border-white/10 bg-[#12141B] p-5">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                  licenseStatus.isProUnlocked
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : 'bg-amber-500/15 text-amber-400'
+                }`}
+              >
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <span
+                  className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-semibold ${
+                    licenseStatus.isProUnlocked
+                      ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  {licenseStatus.statusLabel}
+                </span>
+                <p className="text-xs text-slate-400">
+                  {licenseStatus.isProUnlocked
+                    ? 'Lifetime Pro active on this device.'
+                    : '$6.99 one-time purchase (covers up to 3 devices).'}
+                </p>
+              </div>
+            </div>
+            {!licenseStatus.isProUnlocked && (
+              <button
+                type="button"
+                onClick={onOpenUpgradeGate}
+                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white"
+              >
+                <CreditCard className="h-4 w-4" />
+                <span>Activate License Key</span>
+              </button>
+            )}
+          </div>
+
+          {/* App Interface Layout Switcher */}
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3.5">
+            <div className="flex items-center gap-2.5">
+              <LayoutGrid className="h-4 w-4 text-blue-400 shrink-0" />
+              <div>
+                <h3 className="font-display text-base font-semibold text-white">
+                  App Interface Layout
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Switch immediately between mobile touch glass, classic TV EPG grid, or Netflix-style cinema carousels.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'modern_glass' as AppInterfaceLayout,
+                    label: 'Modern Mobile & Glass',
+                    desc: 'Sleek glass cards, master search strip & bottom mobile bar.',
+                  },
+                  {
+                    id: 'tivimate_grid' as AppInterfaceLayout,
+                    label: 'TV & Tivimate Grid',
+                    desc: 'Left vertical nav rail, dark EPG channel rows & sky-blue TV focus rings.',
+                  },
+                  {
+                    id: 'cinema_netflix' as AppInterfaceLayout,
+                    label: 'Cinema Streaming (Netflix Style)',
+                    desc: 'Minimal top bar, full-bleed Hero spotlight & horizontal poster rows.',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = (settings.interfaceLayout || 'modern_glass') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      try {
+                        localStorage.setItem('imstream_interface_layout', opt.id);
+                      } catch {
+                        // Ignore quota error
+                      }
+                      onUpdateSettings({ ...settings, interfaceLayout: opt.id });
+                    }}
+                    className={`rounded-2xl border p-3.5 text-left transition-all focus:outline-none focus:ring-2 focus:ring-blue-400 ${
+                      active
+                        ? 'border-blue-500 bg-blue-600/20 text-white shadow-sm'
+                        : 'border-white/8 bg-[#171A24] text-slate-300 hover:bg-[#1D2230]'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold">{opt.label}</p>
+                    <p className="mt-1 text-xs text-slate-400 leading-relaxed">{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
             <ToggleRow
               label="Auto-Update Playlist on Startup"

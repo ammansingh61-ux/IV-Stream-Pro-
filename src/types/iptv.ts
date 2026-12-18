@@ -4,6 +4,8 @@ export type HomeFilter = 'all' | 'vod' | 'live' | 'sports';
 
 export type NavTab = 'home' | 'live' | 'movies' | 'series' | 'sports';
 
+export type AppInterfaceLayout = 'modern_glass' | 'tivimate_grid' | 'cinema_netflix';
+
 export interface XtreamUserInfo {
   username: string;
   status: string;
@@ -39,6 +41,7 @@ export interface MediaItem {
   name: string;
   streamUrl: string;
   streamId?: number;
+  seriesId?: number;
   channelNumber?: number;
   logo?: string;
   poster?: string;
@@ -162,6 +165,7 @@ export interface AppSettings {
   forceHlsForLive?: boolean;
   defaultPlayer?: 'builtin_auto' | 'builtin_exoplayer' | 'builtin_vlc' | 'external_app';
   openSubtitlesApiKey?: string;
+  interfaceLayout?: AppInterfaceLayout;
 }
 
 export interface CustomGroup {

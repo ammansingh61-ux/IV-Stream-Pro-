@@ -1,7 +1,10 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
-export const GITHUB_LATEST_RELEASE_URL =
-  'https://api.github.com/repos/ammansingh61-ux/IV-Stream-Pro-/releases/latest';
+export const GITHUB_LATEST_TAG_URL =
+  'https://api.github.com/repos/ammansingh61-ux/IV-Stream-Pro-/releases/tags/latest';
+export const GITHUB_RELEASES_LIST_URL =
+  'https://api.github.com/repos/ammansingh61-ux/IV-Stream-Pro-/releases';
+export const INSTALLED_RELEASE_STORAGE_KEY = 'imstream_installed_release';
 
 interface NativePlayerUpdaterPlugin {
   installUpdate: (options: { url: string }) => Promise<void>;
@@ -12,10 +15,11 @@ const NativePlayer = registerPlugin<NativePlayerUpdaterPlugin>('NativePlayer');
 export interface AppReleaseUpdate {
   version: string;
   tagName: string;
+  titleLabel: string;
   releaseNotes: string;
   apkDownloadUrl: string;
   htmlUrl: string;
-  publishedAt?: string;
+  publishedAt: string;
 }
 
 export type UpdateCheckResult =
@@ -27,12 +31,13 @@ interface GitHubReleaseAsset {
   browser_download_url?: string;
 }
 
-interface GitHubLatestReleaseResponse {
+interface GitHubReleaseResponse {
   tag_name?: string;
   name?: string;
   body?: string;
   html_url?: string;
   published_at?: string;
+  created_at?: string;
   assets?: GitHubReleaseAsset[];
 }
 
@@ -40,124 +45,167 @@ export function stripLeadingV(version: string): string {
   return version.trim().replace(/^v+/i, '');
 }
 
-function parseSemverParts(version: string): {
-  nums: number[];
-  preRelease: string;
-} {
-  const cleaned = stripLeadingV(version);
-  const [core, ...rest] = cleaned.split('-');
-  const coreWithoutBuild = core.split('+')[0];
-  const nums = coreWithoutBuild
-    .split('.')
-    .map((segment) => {
-      const parsed = Number.parseInt(segment.replace(/[^\d]/g, ''), 10);
-      return Number.isFinite(parsed) ? parsed : 0;
+async function fetchGitHubJson<T>(url: string): Promise<T> {
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+      },
+      cache: 'no-store',
     });
-  return {
-    nums,
-    preRelease: rest.join('-').split('+')[0].trim(),
-  };
+    if (!res.ok) {
+      throw new Error(`GitHub API HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  } catch (fetchErr) {
+    if (Capacitor.isNativePlatform()) {
+      const nativeRes = await CapacitorHttp.get({
+        url,
+        connectTimeout: 12000,
+        readTimeout: 12000,
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'Cache-Control': 'no-cache',
+        },
+      });
+      if (nativeRes.status >= 400) {
+        throw new Error(`GitHub API HTTP ${nativeRes.status}`);
+      }
+      if (typeof nativeRes.data === 'string') {
+        return JSON.parse(nativeRes.data) as T;
+      }
+      return nativeRes.data as T;
+    }
+    throw fetchErr;
+  }
 }
 
-/**
- * Returns 1 if latest > current, -1 if latest < current, 0 if equal.
- */
-export function compareVersions(latestVersion: string, currentVersion: string): number {
-  const a = parseSemverParts(latestVersion);
-  const b = parseSemverParts(currentVersion);
-  const len = Math.max(a.nums.length, b.nums.length, 3);
-
-  for (let i = 0; i < len; i += 1) {
-    const numA = a.nums[i] ?? 0;
-    const numB = b.nums[i] ?? 0;
-    if (numA > numB) return 1;
-    if (numA < numB) return -1;
+function getStoredInstalledRelease(): string | null {
+  try {
+    return localStorage.getItem(INSTALLED_RELEASE_STORAGE_KEY);
+  } catch {
+    return null;
   }
+}
 
-  // Stable release beats pre-release of same numeric version
-  if (!a.preRelease && b.preRelease) return 1;
-  if (a.preRelease && !b.preRelease) return -1;
-  if (a.preRelease && b.preRelease && a.preRelease !== b.preRelease) {
-    return a.preRelease.localeCompare(b.preRelease) > 0 ? 1 : -1;
+export function saveInstalledReleaseTimestamp(publishedAt: string): void {
+  if (!publishedAt) return;
+  try {
+    localStorage.setItem(INSTALLED_RELEASE_STORAGE_KEY, publishedAt);
+  } catch {
+    // Ignore storage write failure
   }
+}
 
-  return 0;
+function isReleaseNewer(publishedAt: string, installedRelease: string | null): boolean {
+  if (!installedRelease || !installedRelease.trim()) {
+    return true;
+  }
+  const latestMs = Date.parse(publishedAt);
+  const installedMs = Date.parse(installedRelease);
+  if (Number.isFinite(latestMs) && Number.isFinite(installedMs)) {
+    return latestMs > installedMs;
+  }
+  return publishedAt.trim() !== installedRelease.trim();
 }
 
 export async function checkForAppUpdate(
   currentAppVersion: string
 ): Promise<UpdateCheckResult> {
-  const response = await fetch(GITHUB_LATEST_RELEASE_URL, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-    },
-  });
+  let releaseData: GitHubReleaseResponse | null = null;
 
-  if (!response.ok) {
-    throw new Error(`Update check failed (${response.status})`);
+  try {
+    releaseData = await fetchGitHubJson<GitHubReleaseResponse>(GITHUB_LATEST_TAG_URL);
+  } catch {
+    releaseData = null;
   }
 
-  const data = (await response.json()) as GitHubLatestReleaseResponse;
-  const rawTag = typeof data.tag_name === 'string' ? data.tag_name : '';
-  const normalizedLatest = stripLeadingV(rawTag);
-
-  if (!normalizedLatest) {
-    return {
-      status: 'up-to-date',
-      latestVersion: stripLeadingV(currentAppVersion),
-    };
+  if (!releaseData || (!releaseData.published_at && !Array.isArray(releaseData.assets))) {
+    const releasesList = await fetchGitHubJson<GitHubReleaseResponse[]>(GITHUB_RELEASES_LIST_URL);
+    if (Array.isArray(releasesList) && releasesList.length > 0) {
+      releaseData = releasesList[0];
+    }
   }
 
-  if (compareVersions(normalizedLatest, currentAppVersion) <= 0) {
-    return {
-      status: 'up-to-date',
-      latestVersion: normalizedLatest,
-    };
+  if (!releaseData) {
+    throw new Error('Unable to fetch GitHub release metadata.');
   }
 
-  const assets = Array.isArray(data.assets) ? data.assets : [];
-  const apkAsset = assets.find(
+  const assets = Array.isArray(releaseData.assets) ? releaseData.assets : [];
+  const exactApk = assets.find(
+    (asset) =>
+      typeof asset?.name === 'string' &&
+      asset.name.toLowerCase() === 'imstream.apk' &&
+      typeof asset?.browser_download_url === 'string' &&
+      asset.browser_download_url.length > 0
+  );
+  const anyApk = assets.find(
     (asset) =>
       typeof asset?.name === 'string' &&
       asset.name.toLowerCase().endsWith('.apk') &&
       typeof asset?.browser_download_url === 'string' &&
       asset.browser_download_url.length > 0
   );
+  const apkAsset = exactApk || anyApk;
+  const apkDownloadUrl = apkAsset?.browser_download_url || '';
 
-  const apkDownloadUrl =
-    apkAsset?.browser_download_url ||
-    (typeof data.html_url === 'string' ? data.html_url : '');
+  const rawTag = typeof releaseData.tag_name === 'string' ? releaseData.tag_name.trim() : '';
+  const cleanedVersion = stripLeadingV(rawTag) || stripLeadingV(currentAppVersion);
+  const publishedAt = String(
+    releaseData.published_at || releaseData.created_at || new Date().toISOString()
+  );
 
   if (!apkDownloadUrl) {
     return {
       status: 'up-to-date',
-      latestVersion: normalizedLatest,
+      latestVersion: cleanedVersion,
     };
   }
+
+  const installedRelease = getStoredInstalledRelease();
+  if (!isReleaseNewer(publishedAt, installedRelease)) {
+    return {
+      status: 'up-to-date',
+      latestVersion: cleanedVersion,
+    };
+  }
+
+  const titleLabel =
+    !rawTag || rawTag.toLowerCase() === 'latest'
+      ? `Latest (${publishedAt.slice(0, 10)})`
+      : `v${cleanedVersion}`;
 
   return {
     status: 'update-available',
     update: {
-      version: normalizedLatest,
-      tagName: rawTag,
+      version: cleanedVersion,
+      tagName: rawTag || 'latest',
+      titleLabel,
       releaseNotes:
-        typeof data.body === 'string' && data.body.trim().length > 0
-          ? data.body.trim()
-          : 'New release available with playback improvements and bug fixes.',
+        typeof releaseData.body === 'string' && releaseData.body.trim().length > 0
+          ? releaseData.body.trim()
+          : 'New release build available with stability improvements and fixes.',
       apkDownloadUrl,
-      htmlUrl: typeof data.html_url === 'string' ? data.html_url : apkDownloadUrl,
-      publishedAt: data.published_at,
+      htmlUrl:
+        typeof releaseData.html_url === 'string' ? releaseData.html_url : apkDownloadUrl,
+      publishedAt,
     },
   };
 }
 
-export async function triggerAppUpdateInstall(apkDownloadUrl: string): Promise<void> {
+export async function triggerAppUpdateInstall(
+  apkDownloadUrl: string,
+  publishedAt?: string
+): Promise<void> {
+  if (publishedAt) {
+    saveInstalledReleaseTimestamp(publishedAt);
+  }
+
   if (Capacitor.isNativePlatform()) {
     try {
       await NativePlayer.installUpdate({ url: apkDownloadUrl });
       return;
     } catch {
-      // Fallback to browser download handoff if native bridge method is unavailable
       window.open(apkDownloadUrl, '_blank', 'noopener,noreferrer');
       return;
     }

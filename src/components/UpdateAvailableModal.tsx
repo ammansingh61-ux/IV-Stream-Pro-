@@ -6,7 +6,7 @@ interface UpdateAvailableModalProps {
   update: AppReleaseUpdate;
   isDownloading: boolean;
   errorMessage?: string | null;
-  onUpdateNow: () => void;
+  onInstallUpdate: () => void;
   onLater: () => void;
 }
 
@@ -14,14 +14,14 @@ export function UpdateAvailableModal({
   update,
   isDownloading,
   errorMessage,
-  onUpdateNow,
+  onInstallUpdate,
   onLater,
 }: UpdateAvailableModalProps) {
-  const updateNowBtnRef = useRef<HTMLButtonElement | null>(null);
+  const installBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      updateNowBtnRef.current?.focus();
+      installBtnRef.current?.focus();
     }, 30);
     return () => window.clearTimeout(timer);
   }, []);
@@ -59,10 +59,10 @@ export function UpdateAvailableModal({
               id="update-available-title"
               className="font-display text-lg sm:text-xl font-bold text-white"
             >
-              Update Available (v{update.version})
+              Update Available ({update.titleLabel})
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              A newer version of iMStream is ready to download and install.
+              A newer APK build of iMStream is ready to download and install.
             </p>
           </div>
         </div>
@@ -93,10 +93,10 @@ export function UpdateAvailableModal({
               Later
             </button>
             <button
-              ref={updateNowBtnRef}
+              ref={installBtnRef}
               type="button"
               disabled={isDownloading}
-              onClick={onUpdateNow}
+              onClick={onInstallUpdate}
               className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-all hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#10131C] disabled:opacity-80"
             >
               {isDownloading ? (
@@ -107,7 +107,7 @@ export function UpdateAvailableModal({
               ) : (
                 <>
                   <Download className="h-4 w-4" />
-                  <span>Update Now</span>
+                  <span>Install Update</span>
                 </>
               )}
             </button>

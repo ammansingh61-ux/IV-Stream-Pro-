@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { FEATURED_CAROUSEL_ITEMS } from '../data/starterPlaylist';
 import type {
+  AppInterfaceLayout,
   AppSettings,
   CategoryItem,
   FeaturedItem,
@@ -35,11 +36,13 @@ interface HomeViewProps {
   settings: AppSettings;
   modification: PlaylistModification;
   onPlayMedia: (item: MediaItem) => void;
+  onSelectMedia?: (item: MediaItem) => void;
   onPlayFeatured: (featured: FeaturedItem) => void;
   onNavigateTab: (tab: NavTab, categoryId?: string) => void;
   onOpenConnectModal: (initialTab?: 'xtream' | 'm3u_url' | 'm3u_file' | 'manage') => void;
   onRefreshPlaylist: () => void;
   isRefreshingPlaylist: boolean;
+  interfaceLayout?: AppInterfaceLayout;
 }
 
 function formatTimestamp(seconds: number): string {
@@ -84,11 +87,13 @@ export function HomeView({
   settings,
   modification,
   onPlayMedia,
+  onSelectMedia,
   onPlayFeatured,
   onNavigateTab,
   onOpenConnectModal,
   onRefreshPlaylist,
   isRefreshingPlaylist,
+  interfaceLayout = 'modern_glass',
 }: HomeViewProps) {
   const [sectionFilter, setSectionFilter] = useState<HomeFilter>('all');
   const [slideIndex, setSlideIndex] = useState(0);
@@ -207,6 +212,446 @@ export function HomeView({
   const showVod = sectionFilter === 'all' || sectionFilter === 'vod';
   const showLive = sectionFilter === 'all' || sectionFilter === 'live';
   const showSports = sectionFilter === 'sports';
+
+  const handleOpenMedia = (item: MediaItem) => {
+    if ((item.type === 'movie' || item.type === 'series') && onSelectMedia) {
+      onSelectMedia(item);
+      return;
+    }
+    onPlayMedia(item);
+  };
+
+  const movieCarouselItems = useMemo(
+    () =>
+      items
+        .filter((item) => item.type === 'movie' && !hiddenChannelSet.has(item.id))
+        .slice(0, 20),
+    [hiddenChannelSet, items]
+  );
+
+  const seriesCarouselItems = useMemo(
+    () =>
+      items
+        .filter((item) => item.type === 'series' && !hiddenChannelSet.has(item.id))
+        .slice(0, 20),
+    [hiddenChannelSet, items]
+  );
+
+  const livePreviewItems = useMemo(
+    () =>
+      items
+        .filter((item) => item.type === 'live' && !hiddenChannelSet.has(item.id))
+        .slice(0, 18),
+    [hiddenChannelSet, items]
+  );
+
+  if (interfaceLayout === 'cinema_netflix') {
+    const continueAll = [...continueMovies, ...continueSeries].sort(
+      (a, b) => b.lastWatchedAt - a.lastWatchedAt
+    );
+
+    return (
+      <div className="pb-24 md:pb-12 space-y-8">
+        {/* Full-Bleed Hero Banner */}
+        <section
+          aria-label="Featured Cinema Spotlight"
+          className="relative w-full overflow-hidden bg-[#06070A]"
+        >
+          <div className="relative min-h-[360px] sm:min-h-[440px] lg:min-h-[500px] w-full">
+            <img
+              src={currentFeatured.backdrop}
+              alt={currentFeatured.title}
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#06070A] via-[#06070A]/55 to-black/35" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#06070A]/90 via-[#06070A]/35 to-transparent" />
+
+            <div className="relative mx-auto flex min-h-[360px] sm:min-h-[440px] lg:min-h-[500px] max-w-7xl flex-col justify-end px-4 py-8 sm:px-6">
+              <div className="max-w-xl space-y-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-300">
+                  <span className="rounded bg-rose-600 px-2 py-0.5 text-[11px] uppercase tracking-wider text-white">
+                    {currentFeatured.typeLabel}
+                  </span>
+                  <span>{currentFeatured.year}</span>
+                  <span>·</span>
+                  <span>{currentFeatured.genre}</span>
+                  <span>·</span>
+                  <span className="font-mono text-amber-400">★ {currentFeatured.rating}</span>
+                </div>
+                <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white">
+                  {currentFeatured.title}
+                </h1>
+                <p className="text-sm sm:text-base text-slate-200 line-clamp-3">
+                  {currentFeatured.plot}
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onPlayFeatured(currentFeatured)}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white px-6 py-2.5 text-sm font-bold text-slate-950 transition-transform hover:bg-slate-200 active:scale-[0.98]"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Play Now</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRefreshingPlaylist}
+                    onClick={onRefreshPlaylist}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/20 bg-black/60 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white backdrop-blur-md hover:bg-white/10 disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 ${isRefreshingPlaylist ? 'animate-spin' : ''}`}
+                    />
+                    <span>{isRefreshingPlaylist ? 'Syncing...' : 'Update Playlist'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-9">
+          {/* Continue Watching Carousel */}
+          {settings.showContinueWatching && continueAll.length > 0 && (
+            <section className="space-y-3">
+              <SectionHeading accentWord="Continue" restText="Watching" />
+              <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
+                {continueAll.slice(0, 14).map((entry) => {
+                  const pct =
+                    entry.durationSeconds > 0
+                      ? Math.min(
+                          100,
+                          Math.round((entry.progressSeconds / entry.durationSeconds) * 100)
+                        )
+                      : 18;
+                  return (
+                    <button
+                      key={entry.mediaId}
+                      type="button"
+                      onClick={() => resumeFromHistory(entry)}
+                      className="group w-60 shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-[#101218] text-left transition-transform hover:scale-[1.02] hover:border-rose-500/60"
+                    >
+                      <div className="relative aspect-video w-full">
+                        <MediaArtwork
+                          src={entry.backdrop || entry.logo}
+                          alt={entry.name}
+                          type={entry.type}
+                          className="h-full w-full"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+                        <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-white">
+                            {entry.name}
+                            {entry.episodeLabel ? ` · ${entry.episodeLabel}` : ''}
+                          </span>
+                          <Play className="h-4 w-4 shrink-0 fill-current text-rose-500" />
+                        </div>
+                      </div>
+                      <div className="h-1 w-full bg-white/10">
+                        <div className="h-full bg-rose-600" style={{ width: `${pct}%` }} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Movies Horizontal Poster Carousel */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <SectionHeading accentWord="Movies" restText="Spotlight" />
+              <button
+                type="button"
+                onClick={() => onNavigateTab('movies')}
+                className="text-xs sm:text-sm font-semibold text-rose-400 hover:text-rose-300"
+              >
+                Browse All Movies
+              </button>
+            </div>
+            {movieCarouselItems.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-[#0D0F16] px-6 py-8 text-center">
+                <p className="text-sm text-slate-400">
+                  Connect an Xtream Codes or M3U source to explore Movies here.
+                </p>
+              </div>
+            ) : (
+              <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
+                {movieCarouselItems.map((movie) => (
+                  <button
+                    key={movie.id}
+                    type="button"
+                    onClick={() => handleOpenMedia(movie)}
+                    className="group w-36 sm:w-44 shrink-0 text-left space-y-2 focus:outline-none"
+                  >
+                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#11141E] transition-all group-hover:scale-[1.03] group-hover:border-rose-500/70 group-focus-visible:ring-2 group-focus-visible:ring-rose-500">
+                      <MediaArtwork
+                        src={movie.poster || movie.logo || movie.backdrop}
+                        alt={movie.name}
+                        type="movie"
+                        className="h-full w-full"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                      {movie.rating && (
+                        <span className="absolute top-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-400">
+                          ★ {movie.rating}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs sm:text-sm font-semibold text-white group-hover:text-rose-400">
+                      {movie.name}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* TV Shows Horizontal Poster Carousel */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <SectionHeading accentWord="TV Shows" restText="& Series" />
+              <button
+                type="button"
+                onClick={() => onNavigateTab('series')}
+                className="text-xs sm:text-sm font-semibold text-rose-400 hover:text-rose-300"
+              >
+                Browse All TV Shows
+              </button>
+            </div>
+            {seriesCarouselItems.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-[#0D0F16] px-6 py-8 text-center">
+                <p className="text-sm text-slate-400">
+                  No TV Shows loaded yet. Sync an Xtream Codes playlist to browse Series.
+                </p>
+              </div>
+            ) : (
+              <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
+                {seriesCarouselItems.map((show) => (
+                  <button
+                    key={show.id}
+                    type="button"
+                    onClick={() => handleOpenMedia(show)}
+                    className="group w-36 sm:w-44 shrink-0 text-left space-y-2 focus:outline-none"
+                  >
+                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/10 bg-[#11141E] transition-all group-hover:scale-[1.03] group-hover:border-rose-500/70 group-focus-visible:ring-2 group-focus-visible:ring-rose-500">
+                      <MediaArtwork
+                        src={show.poster || show.logo || show.backdrop}
+                        alt={show.name}
+                        type="series"
+                        className="h-full w-full"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+                      {show.rating && (
+                        <span className="absolute top-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-400">
+                          ★ {show.rating}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs sm:text-sm font-semibold text-white group-hover:text-rose-400">
+                      {show.name}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Live TV Horizontal Carousel */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <SectionHeading accentWord="Live TV" restText="Now On Air" />
+              <button
+                type="button"
+                onClick={() => onNavigateTab('live')}
+                className="text-xs sm:text-sm font-semibold text-rose-400 hover:text-rose-300"
+              >
+                Open Live Guide
+              </button>
+            </div>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2">
+              {livePreviewItems.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => onPlayMedia(ch)}
+                  className="group flex min-w-[210px] shrink-0 items-center gap-3 rounded-2xl border border-white/10 bg-[#101219] p-3 text-left transition-colors hover:border-rose-500/60 hover:bg-[#171B26]"
+                >
+                  <MediaArtwork
+                    src={ch.logo}
+                    alt={ch.name}
+                    type="live"
+                    className="h-12 w-12 shrink-0 rounded-xl border border-white/10"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-white group-hover:text-rose-400">
+                      {ch.name}
+                    </p>
+                    <p className="truncate text-xs text-slate-400">{ch.categoryName}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  if (interfaceLayout === 'tivimate_grid') {
+    return (
+      <div className="mx-auto max-w-7xl px-4 pt-4 pb-24 sm:px-6 md:pb-12 space-y-6">
+        {/* Top TV Grid Quick Actions */}
+        <section aria-label="TV Hub Quick Launch" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {(
+            [
+              {
+                label: 'Live TV Guide',
+                sub: `${activePlaylist.counts.live || items.filter((i) => i.type === 'live').length} channels`,
+                onClick: () => onNavigateTab('live'),
+              },
+              {
+                label: 'Movies V.O.D',
+                sub: `${activePlaylist.counts.movie || items.filter((i) => i.type === 'movie').length} titles`,
+                onClick: () => onNavigateTab('movies'),
+              },
+              {
+                label: 'TV Shows',
+                sub: `${activePlaylist.counts.series || items.filter((i) => i.type === 'series').length} series`,
+                onClick: () => onNavigateTab('series'),
+              },
+              {
+                label: 'Sports Hub',
+                sub: 'Live sports & events',
+                onClick: () => onNavigateTab('sports'),
+              },
+              {
+                label: isRefreshingPlaylist ? 'Syncing...' : 'Update Playlist',
+                sub: activePlaylist.name,
+                onClick: onRefreshPlaylist,
+              },
+              {
+                label: 'Manage Sources',
+                sub: 'Xtream & M3U',
+                onClick: () => onOpenConnectModal('manage'),
+              },
+            ] as const
+          ).map((tile) => (
+            <button
+              key={tile.label}
+              type="button"
+              onClick={tile.onClick}
+              className="rounded-xl border border-white/12 bg-[#0F141F] p-4 text-left transition-all hover:border-sky-400 hover:bg-[#161E2F] focus:outline-none focus:ring-2 focus:ring-sky-400"
+            >
+              <p className="font-display text-sm sm:text-base font-bold text-white truncate">
+                {tile.label}
+              </p>
+              <p className="mt-1 text-xs text-slate-400 truncate">{tile.sub}</p>
+            </button>
+          ))}
+        </section>
+
+        {/* Pinned Favorites Strip */}
+        {pinnedFavorites.length > 0 && (
+          <section className="space-y-2.5">
+            <SectionHeading accentWord="Pinned" restText={`Favorites (${pinnedFavorites.length})`} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {pinnedFavorites.slice(0, 12).map((fav) => (
+                <button
+                  key={fav.id}
+                  type="button"
+                  onClick={() => handleOpenMedia(fav)}
+                  className="flex items-center gap-3 rounded-xl border border-amber-500/30 bg-[#10141E] p-3 text-left transition-colors hover:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                >
+                  <MediaArtwork
+                    src={fav.logo || fav.poster}
+                    alt={fav.name}
+                    type={fav.type}
+                    className="h-10 w-10 shrink-0 rounded-lg border border-white/10"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-white">{fav.name}</p>
+                    <p className="truncate text-[11px] text-slate-400">{fav.categoryName}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Classic Dark EPG-Style Channel Rows */}
+        <section aria-label="TV EPG Quick Guide" className="space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <SectionHeading accentWord="EPG" restText="Live Channel Guide" />
+            <button
+              type="button"
+              onClick={() => onNavigateTab('live')}
+              className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 focus:outline-none focus:ring-2 focus:ring-sky-400"
+            >
+              Full EPG List
+            </button>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#0B0E15] divide-y divide-white/8">
+            {livePreviewItems.slice(0, 12).map((ch, idx) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() => onPlayMedia(ch)}
+                className="w-full flex items-center gap-3 sm:gap-4 px-4 py-3 text-left transition-colors hover:bg-[#151D2E] focus:bg-[#151D2E] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-sky-400"
+              >
+                <span className="w-9 font-mono text-xs font-bold text-sky-400 tabular-nums shrink-0">
+                  {String(ch.channelNumber ?? idx + 1).padStart(3, '0')}
+                </span>
+                <MediaArtwork
+                  src={ch.logo}
+                  alt={ch.name}
+                  type="live"
+                  className="h-10 w-10 shrink-0 rounded-lg border border-white/10"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-white">{ch.name}</p>
+                  <p className="truncate text-xs text-slate-400">{ch.categoryName}</p>
+                </div>
+                <span className="hidden md:inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-300 shrink-0">
+                  LIVE
+                </span>
+                <Play className="h-4 w-4 text-sky-400 shrink-0" />
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Groups Directory */}
+        <section aria-label="Playlist Categories" className="space-y-3">
+          <SectionHeading accentWord="Channel" restText="Groups" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {visibleCategories.map((cat) => {
+              const targetTab: NavTab =
+                cat.type === 'live'
+                  ? 'live'
+                  : cat.type === 'movie'
+                    ? 'movies'
+                    : 'series';
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => onNavigateTab(targetTab, cat.id)}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F131D] px-4 py-3 text-left transition-colors hover:border-sky-400 hover:bg-[#171E2E] focus:outline-none focus:ring-2 focus:ring-sky-400"
+                >
+                  <span className="truncate text-sm font-semibold text-white">{cat.name}</span>
+                  <span className="font-mono text-xs text-sky-400 tabular-nums shrink-0">
+                    {cat.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-7xl px-4 pt-4 pb-24 sm:px-6 md:pb-12 space-y-8">

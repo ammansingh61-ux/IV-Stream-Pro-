@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { ChevronDown, Plus, Search, Settings, SlidersHorizontal } from 'lucide-react';
-import type { NavTab, PlaylistProfile } from '../types/iptv';
+import type { AppInterfaceLayout, NavTab, PlaylistProfile } from '../types/iptv';
 
 interface HeaderBarProps {
   activeTab: NavTab;
@@ -11,6 +11,7 @@ interface HeaderBarProps {
   onOpenConnectModal: (initialTab?: 'xtream' | 'm3u_url' | 'm3u_file' | 'manage') => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  interfaceLayout?: AppInterfaceLayout;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -30,8 +31,140 @@ export function HeaderBar({
   onOpenConnectModal,
   onOpenSearch,
   onOpenSettings,
+  interfaceLayout = 'modern_glass',
 }: HeaderBarProps) {
   const isNative = Capacitor.isNativePlatform();
+
+  // Minimal Top Bar for Cinema Streaming (Netflix Style)
+  if (interfaceLayout === 'cinema_netflix') {
+    return (
+      <header
+        className={`sticky top-0 z-30 border-b border-white/6 bg-gradient-to-b from-black/95 via-black/80 to-black/60 backdrop-blur-md ${
+          isNative ? 'pt-10' : ''
+        }`}
+      >
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => onSelectTab('home')}
+            className="inline-flex items-center gap-2.5 font-display text-lg sm:text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded-md"
+          >
+            <img
+              src="./icon.png"
+              alt="iMStream"
+              className="w-8 h-8 rounded-xl object-cover border border-orange-500/30 shadow-md"
+            />
+            <span>
+              iM<span className="text-rose-500">Stream</span>
+            </span>
+          </button>
+
+          <nav className="hidden md:flex items-center gap-6" aria-label="Cinema Navigation">
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={`py-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    isActive ? 'text-white font-semibold' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              aria-label="Search"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-300 hover:bg-white/10 hover:text-white"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenConnectModal('xtream')}
+              aria-label="Add source"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Add Source</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Settings"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-300 hover:bg-white/10 hover:text-white"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+    );
+  }
+
+  // Compact Top Utility Strip when TV & Tivimate Grid left rail is active
+  if (interfaceLayout === 'tivimate_grid') {
+    return (
+      <header
+        className={`sticky top-0 z-20 border-b border-white/10 bg-[#080B11]/95 backdrop-blur-md ${
+          isNative ? 'pt-8' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            {playlists.length > 1 ? (
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Active Playlist"
+                  value={activePlaylist.id}
+                  onChange={(e) => onSwitchPlaylist(e.target.value)}
+                  className="appearance-none min-h-[40px] max-w-[240px] truncate rounded-xl border border-white/15 bg-[#121723] py-1.5 pl-3 pr-8 text-xs sm:text-sm font-semibold text-white focus:border-sky-400 focus:outline-none cursor-pointer"
+                >
+                  {playlists.map((pl) => (
+                    <option key={pl.id} value={pl.id} className="bg-[#11131A] text-white">
+                      {pl.name} ({pl.counts.live + pl.counts.movie + pl.counts.series})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-slate-400" />
+              </div>
+            ) : (
+              <span className="text-xs sm:text-sm font-semibold text-slate-200 truncate">
+                {activePlaylist.name}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-[#121723] px-3.5 text-xs font-semibold text-slate-200 hover:border-sky-400 hover:text-white"
+            >
+              <Search className="h-4 w-4 text-sky-400" />
+              <span className="hidden sm:inline">Search</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenConnectModal('xtream')}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 text-xs font-bold text-slate-950 hover:bg-sky-400"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Source</span>
+            </button>
+          </div>
+        </div>
+      </header>
+    );
+  }
+
   return (
     <header
       className={`sticky top-0 z-30 border-b border-white/8 bg-[#06070A]/90 backdrop-blur-md ${

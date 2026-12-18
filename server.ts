@@ -287,7 +287,13 @@ async function startServer() {
       if (vodId !== undefined) params.set('vod_id', String(vodId));
       if (limit !== undefined) params.set('limit', String(limit));
 
-      const upstream = await fetchWithTimeout(`${base}/player_api.php?${params.toString()}`, {}, 30000);
+      const timeoutMs =
+        action === 'get_live_streams' ||
+        action === 'get_vod_streams' ||
+        action === 'get_series'
+          ? 90000
+          : 30000;
+      const upstream = await fetchWithTimeout(`${base}/player_api.php?${params.toString()}`, {}, timeoutMs);
       if (!upstream.ok) {
         res.status(502).json({ error: `Xtream server returned HTTP ${upstream.status}` });
         return;

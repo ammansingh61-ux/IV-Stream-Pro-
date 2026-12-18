@@ -892,10 +892,12 @@ async function mapSeriesStreamsToItemsAsync(
 ): Promise<{ items: MediaItem[]; categories: CategoryItem[] }> {
   const categoryNameLookup = new Map<string, string>();
   const categoryCountMap = new Map<string, number>();
+  const categoryMap = new Map<string, CategoryItem>();
 
   for (const cat of seriesCategories) {
     categoryNameLookup.set(cat.id, cat.name);
     categoryCountMap.set(cat.id, 0);
+    categoryMap.set(cat.id, cat);
   }
 
   const items: MediaItem[] = [];
@@ -905,7 +907,8 @@ async function mapSeriesStreamsToItemsAsync(
       await new Promise<void>((r) => window.setTimeout(r, 0));
     }
     const row = seriesList[i] as Record<string, unknown>;
-    const seriesId = Number(row.series_id || row.id || 0);
+    const rawSeriesId = row.series_id ?? row.id ?? row.stream_id ?? 0;
+    const seriesId = Number(rawSeriesId);
     const catIdsArr = Array.isArray(row.category_ids) ? row.category_ids : [];
     const rawCatId = String(row.category_id ?? catIdsArr[0] ?? 'uncategorized');
     const catKey = `series:${rawCatId}`;
@@ -913,20 +916,40 @@ async function mapSeriesStreamsToItemsAsync(
     const catName =
       categoryNameLookup.get(catKey) ||
       explicitName ||
-      (rawCatId !== 'uncategorized' ? `Category ${rawCatId}` : 'Series');
+      (rawCatId !== 'uncategorized' ? `Category ${rawCatId}` : 'TV Shows');
     const name = String(row.name || row.title || `Series ${i + 1}`);
+
+    if (!categoryMap.has(catKey)) {
+      categoryMap.set(catKey, {
+        id: catKey,
+        name: catName,
+        type: 'series',
+        count: 0,
+        isSports: detectIsSports(catName, catName),
+      });
+      categoryNameLookup.set(catKey, catName);
+    }
+
     categoryCountMap.set(catKey, (categoryCountMap.get(catKey) || 0) + 1);
 
     const backdrops = Array.isArray(row.backdrop_path) ? row.backdrop_path : [];
+    const rawCover =
+      row.cover || row.cover_big || row.stream_icon
+        ? String(row.cover || row.cover_big || row.stream_icon)
+        : undefined;
+
     items.push({
       id: `${playlist.id}-series-${seriesId || i}`,
       playlistId: playlist.id,
       type: 'series',
+      streamType: 'series',
       name,
-      streamId: seriesId,
+      seriesId: Number.isFinite(seriesId) && seriesId > 0 ? seriesId : undefined,
+      streamId: Number.isFinite(seriesId) && seriesId > 0 ? seriesId : undefined,
       streamUrl: '',
-      logo: row.cover ? String(row.cover) : undefined,
-      backdrop: backdrops[0] ? String(backdrops[0]) : undefined,
+      logo: rawCover,
+      poster: rawCover,
+      backdrop: backdrops[0] ? String(backdrops[0]) : rawCover,
       categoryId: catKey,
       categoryName: catName,
       isSports: detectIsSports(name, catName),
@@ -937,7 +960,7 @@ async function mapSeriesStreamsToItemsAsync(
     });
   }
 
-  const updatedCategories = seriesCategories.map((cat) => ({
+  const updatedCategories = Array.from(categoryMap.values()).map((cat) => ({
     ...cat,
     count: categoryCountMap.get(cat.id) ?? cat.count,
   }));
@@ -1299,7 +1322,7 @@ export async function fetchXtreamVodStreamsByCategory(
   };
 }
 
-// Step 2: Fetch get_vod_categories + first 3 Movie categories via category_id (35% -> 70%)
+// Step 2: Fetch get_vod_categories + get_vod_streams (35% -> 70%)
 export async function fetchXtreamMoviesStep(
   playlist: PlaylistProfile,
   signal?: AbortSignal,
@@ -1321,43 +1344,53 @@ export async function fetchXtreamMoviesStep(
   try {
     onProgress?.({ percent: 40, stage: 'Syncing Movies categories...' });
     let movieCats = playlist.categories.filter((c) => c.type === 'movie');
-    if (Capacitor.isNativePlatform() || movieCats.length === 0) {
-      const vodCatsRaw = await callXtreamAction(
-        playlist.serverUrl,
-        playlist.username,
-        playlist.password,
-        'get_vod_categories',
-        signal,
-        30000,
-        true
-      );
-      if (vodCatsRaw.length > 0) {
-        movieCats = mapRawCategories(vodCatsRaw as RawXtreamCategory[], 'movie');
-      }
+    const vodCatsRaw = await callXtreamAction(
+      playlist.serverUrl,
+      playlist.username,
+      playlist.password,
+      'get_vod_categories',
+      signal,
+      30000,
+      false
+    );
+    if (vodCatsRaw.length > 0) {
+      movieCats = mapRawCategories(vodCatsRaw as RawXtreamCategory[], 'movie');
     }
 
-    if (movieCats.length === 0) {
-      onProgress?.({ percent: 50, stage: 'Downloading Movies catalog...' });
+    onProgress?.({ percent: 50, stage: 'Syncing Movies catalog...' });
+    try {
       const vodList = await callXtreamAction(
         playlist.serverUrl,
         playlist.username,
         playlist.password,
         'get_vod_streams',
         signal,
-        30000,
+        90000,
         true
       );
-      const mapped = await mapVodStreamsToItemsAsync(playlist, vodList, movieCats);
-      onProgress?.({ percent: 70, stage: 'Movies ready' });
-      return {
-        movieItems: mapped.items,
-        movieCategories: mapped.categories,
-        fetchedCategoryIds: [],
-      };
+      if (vodList.length > 0 || movieCats.length === 0) {
+        const mapped = await mapVodStreamsToItemsAsync(playlist, vodList, movieCats);
+        const fetchedIds = mapped.categories.map((c) => c.id);
+        await saveFetchedMovieCategoryIds(playlist.id, fetchedIds);
+        onProgress?.({ percent: 70, stage: 'Movies ready' });
+        return {
+          movieItems: mapped.items,
+          movieCategories: mapped.categories,
+          fetchedCategoryIds: fetchedIds,
+        };
+      }
+    } catch (fullErr) {
+      if (fullErr instanceof DOMException && fullErr.name === 'AbortError') throw fullErr;
+      logDiagnostic(
+        'warn',
+        'xtream',
+        'Full get_vod_streams fell back to category batch',
+        fullErr instanceof Error ? fullErr.message : String(fullErr)
+      );
     }
 
-    // Automatically fetch the first 3 Movie categories so Movies load fast without timeouts
-    const initialCats = movieCats.slice(0, 3);
+    // Fallback: fetch first 5 Movie categories if full get_vod_streams timed out
+    const initialCats = movieCats.slice(0, 5);
     const collectedItems: MediaItem[] = [];
     const seenIds = new Set<string>();
     const fetchedCategoryIds: string[] = [];
@@ -1370,9 +1403,9 @@ export async function fetchXtreamMoviesStep(
       }
       const cat = initialCats[idx];
       const rawCatId = cat.id.startsWith('movie:') ? cat.id.slice(6) : cat.id;
-      const pct = 46 + Math.round(((idx + 1) / initialCats.length) * 20);
+      const pct = 52 + Math.round(((idx + 1) / Math.max(1, initialCats.length)) * 16);
       onProgress?.({
-        percent: Math.min(66, pct),
+        percent: Math.min(68, pct),
         stage: `Syncing Movies (${idx + 1}/${initialCats.length}: ${cat.name})...`,
       });
       try {
@@ -1449,19 +1482,17 @@ export async function fetchXtreamSeriesStep(
   try {
     onProgress?.({ percent: 75, stage: 'Syncing Series categories...' });
     let seriesCats = playlist.categories.filter((c) => c.type === 'series');
-    if (Capacitor.isNativePlatform() || seriesCats.length === 0) {
-      const seriesCatsRaw = await callXtreamAction(
-        playlist.serverUrl,
-        playlist.username,
-        playlist.password,
-        'get_series_categories',
-        signal,
-        25000,
-        false
-      );
-      if (seriesCatsRaw.length > 0) {
-        seriesCats = mapRawCategories(seriesCatsRaw as RawXtreamCategory[], 'series');
-      }
+    const seriesCatsRaw = await callXtreamAction(
+      playlist.serverUrl,
+      playlist.username,
+      playlist.password,
+      'get_series_categories',
+      signal,
+      30000,
+      false
+    );
+    if (seriesCatsRaw.length > 0) {
+      seriesCats = mapRawCategories(seriesCatsRaw as RawXtreamCategory[], 'series');
     }
 
     onProgress?.({ percent: 85, stage: 'Syncing Series...' });
@@ -1477,6 +1508,7 @@ export async function fetchXtreamSeriesStep(
 
     onProgress?.({ percent: 94, stage: 'Saving library...' });
     const mapped = await mapSeriesStreamsToItemsAsync(playlist, seriesList, seriesCats);
+    await savePlaylistSectionBatched(playlist.id, 'series', mapped.items, IDB_BATCH_SIZE);
     onProgress?.({ percent: 98, stage: 'Finalizing...' });
 
     return {
@@ -1485,11 +1517,13 @@ export async function fetchXtreamSeriesStep(
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    const msg = err instanceof Error ? err.message : 'Failed to fetch series';
+    logDiagnostic('warn', 'xtream', 'Series sync step failed', msg);
     onProgress?.({ percent: 98, stage: 'Finalizing...' });
     return {
       seriesItems: [],
       seriesCategories: playlist.categories.filter((c) => c.type === 'series'),
-      error: err instanceof Error ? err.message : 'Failed to fetch series',
+      error: msg,
     };
   }
 }
@@ -1554,11 +1588,12 @@ export async function fetchXtreamSeriesDetail(
   playlist: PlaylistProfile,
   seriesItem: MediaItem
 ): Promise<SeriesDetail> {
-  if (!playlist.serverUrl || !playlist.username || !playlist.password || !seriesItem.streamId) {
+  const targetSeriesId = seriesItem.seriesId || seriesItem.streamId;
+  if (!playlist.serverUrl || !playlist.username || !playlist.password || !targetSeriesId) {
     return {
-      seriesId: String(seriesItem.streamId || seriesItem.id),
+      seriesId: String(targetSeriesId || seriesItem.id),
       name: seriesItem.name,
-      cover: seriesItem.logo,
+      cover: seriesItem.poster || seriesItem.logo,
       backdrop: seriesItem.backdrop,
       plot: seriesItem.plot,
       genre: seriesItem.genre,
@@ -1573,7 +1608,7 @@ export async function fetchXtreamSeriesDetail(
                 seasonNum: 1,
                 title: seriesItem.name,
                 streamUrl: seriesItem.streamUrl,
-                thumbnail: seriesItem.backdrop || seriesItem.logo,
+                thumbnail: seriesItem.backdrop || seriesItem.poster || seriesItem.logo,
               },
             ],
           }
@@ -1583,7 +1618,9 @@ export async function fetchXtreamSeriesDetail(
 
   let data: {
     info?: Record<string, unknown>;
-    episodes?: Record<string, Array<Record<string, unknown>>>;
+    episodes?:
+      | Record<string, Array<Record<string, unknown>>>
+      | Array<Record<string, unknown>>;
   };
 
   if (Capacitor.isNativePlatform()) {
@@ -1592,11 +1629,13 @@ export async function fetchXtreamSeriesDetail(
       username: playlist.username,
       password: playlist.password,
       action: 'get_series_info',
-      series_id: String(seriesItem.streamId),
+      series_id: String(targetSeriesId),
     });
     data = await fetchXtreamJson<{
       info?: Record<string, unknown>;
-      episodes?: Record<string, Array<Record<string, unknown>>>;
+      episodes?:
+        | Record<string, Array<Record<string, unknown>>>
+        | Array<Record<string, unknown>>;
     }>(`${baseUrl}/player_api.php?${params.toString()}`);
   } else {
     const res = await fetch('/api/xtream/streams', {
@@ -1607,7 +1646,7 @@ export async function fetchXtreamSeriesDetail(
         username: playlist.username,
         password: playlist.password,
         action: 'get_series_info',
-        seriesId: seriesItem.streamId,
+        seriesId: targetSeriesId,
       }),
     });
 
@@ -1617,44 +1656,65 @@ export async function fetchXtreamSeriesDetail(
 
     data = (await res.json()) as {
       info?: Record<string, unknown>;
-      episodes?: Record<string, Array<Record<string, unknown>>>;
+      episodes?:
+        | Record<string, Array<Record<string, unknown>>>
+        | Array<Record<string, unknown>>;
     };
   }
 
-  const base = playlist.serverUrl.replace(/\/+$/, '');
+  const base = normalizeXtreamBase(playlist.serverUrl);
   const u = encodeURIComponent(playlist.username);
   const p = encodeURIComponent(playlist.password);
 
   const seasons: Record<string, EpisodeItem[]> = {};
   const rawEpisodes = data.episodes || {};
 
-  for (const [seasonKey, epList] of Object.entries(rawEpisodes)) {
-    if (!Array.isArray(epList)) continue;
-    seasons[seasonKey] = epList.map((ep, idx) => {
-      const epId = String(ep.id || `${seriesItem.streamId}-${seasonKey}-${idx}`);
-      const ext = ep.container_extension ? String(ep.container_extension) : 'mp4';
-      const epInfo = (ep.info || {}) as Record<string, unknown>;
-      return {
-        id: epId,
-        episodeNum: Number(ep.episode_num || idx + 1),
-        seasonNum: Number(ep.season || seasonKey || 1),
-        title: String(ep.title || `Episode ${ep.episode_num || idx + 1}`),
-        streamUrl: `${base}/series/${u}/${p}/${epId}.${ext}`,
-        containerExtension: ext,
-        duration: epInfo.duration ? String(epInfo.duration) : undefined,
-        plot: epInfo.plot ? String(epInfo.plot) : undefined,
-        thumbnail: epInfo.movie_image ? String(epInfo.movie_image) : seriesItem.backdrop,
-      };
+  const mapEpisodeRow = (
+    ep: Record<string, unknown>,
+    seasonKey: string,
+    idx: number
+  ): EpisodeItem => {
+    const epId = String(ep.id || `${targetSeriesId}-${seasonKey}-${idx}`);
+    const rawExt = ep.container_extension
+      ? String(ep.container_extension).replace(/^\./, '').trim()
+      : '';
+    const ext = rawExt || 'mp4';
+    const epInfo = (ep.info || {}) as Record<string, unknown>;
+    return {
+      id: epId,
+      episodeNum: Number(ep.episode_num || idx + 1),
+      seasonNum: Number(ep.season || seasonKey || 1),
+      title: String(ep.title || `Episode ${ep.episode_num || idx + 1}`),
+      streamUrl: `${base}/series/${u}/${p}/${epId}.${ext}`,
+      containerExtension: ext,
+      duration: epInfo.duration ? String(epInfo.duration) : undefined,
+      plot: epInfo.plot ? String(epInfo.plot) : undefined,
+      thumbnail: epInfo.movie_image
+        ? String(epInfo.movie_image)
+        : seriesItem.backdrop || seriesItem.poster || seriesItem.logo,
+    };
+  };
+
+  if (Array.isArray(rawEpisodes)) {
+    rawEpisodes.forEach((ep, idx) => {
+      const seasonKey = String(ep.season || '1');
+      if (!seasons[seasonKey]) seasons[seasonKey] = [];
+      seasons[seasonKey].push(mapEpisodeRow(ep, seasonKey, idx));
     });
+  } else {
+    for (const [seasonKey, epList] of Object.entries(rawEpisodes)) {
+      if (!Array.isArray(epList)) continue;
+      seasons[seasonKey] = epList.map((ep, idx) => mapEpisodeRow(ep, seasonKey, idx));
+    }
   }
 
   const info = data.info || {};
   const backdrops = Array.isArray(info.backdrop_path) ? info.backdrop_path : [];
 
   return {
-    seriesId: String(seriesItem.streamId),
+    seriesId: String(targetSeriesId),
     name: String(info.name || seriesItem.name),
-    cover: info.cover ? String(info.cover) : seriesItem.logo,
+    cover: info.cover ? String(info.cover) : seriesItem.poster || seriesItem.logo,
     backdrop: backdrops[0] ? String(backdrops[0]) : seriesItem.backdrop,
     plot: info.plot ? String(info.plot) : seriesItem.plot,
     genre: info.genre ? String(info.genre) : seriesItem.genre,

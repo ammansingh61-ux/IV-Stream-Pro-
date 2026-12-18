@@ -17,14 +17,13 @@ jobs:
           java-version: '21'
       - name: Prepare Icon and Build Web
         run: |
+          npm install --legacy-peer-deps
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets sharp --legacy-peer-deps
           mkdir -p assets public
           SRC=$(find . -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
           if [ -n "$SRC" ]; then
-            npm install sharp --no-save
             node -e "const s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=Math.round(z*0.14);await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toFile('assets/icon-only.png');await s('assets/icon-only.png').toFile('assets/icon-foreground.png');await s('assets/icon-only.png').toFile('public/icon.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');})();"
           fi
-          npm install --legacy-peer-deps
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets --legacy-peer-deps
           npm run build
       - name: Add Android and Native ExoPlayer Bridge
         run: |

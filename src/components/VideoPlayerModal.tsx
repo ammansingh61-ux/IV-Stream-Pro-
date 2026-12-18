@@ -2,13 +2,13 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { StatusBar } from '@capacitor/status-bar';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
-import { CapacitorVideoPlayer } from 'capacitor-video-player';
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import muxjs from 'mux.js';
 import shaka from 'shaka-player';
 
 const SystemVolume = registerPlugin<any>('SystemVolume');
+const NativePlayer = registerPlugin<any>('NativePlayer');
 import {
   AlertCircle,
   ArrowLeft,
@@ -574,21 +574,45 @@ export function VideoPlayerModal({
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
       StatusBar.hide().catch(() => {});
-      if (SystemVolume && typeof SystemVolume.getVolume === 'function') {
-        void SystemVolume.getVolume().then((res: any) => {
-          if (res && typeof res.level === 'number') {
-            const vol = res.level > 1 ? res.level / 100 : res.level;
-            setVolumeLevel(Math.max(0, Math.min(1, vol)));
-          } else if (res && typeof res.volume === 'number') {
-            setVolumeLevel(Math.max(0, Math.min(1, res.volume)));
+      const fetchInitialVolume = async () => {
+        try {
+          if (NativePlayer && typeof NativePlayer.getVolume === 'function') {
+            const res = await NativePlayer.getVolume();
+            if (res && typeof res.level === 'number') {
+              const vol = res.level > 1 ? res.level / 100 : res.level;
+              setVolumeLevel(Math.max(0, Math.min(1, vol)));
+              return;
+            }
           }
-        }).catch(() => {});
-      }
+        } catch {}
+        try {
+          if (SystemVolume && typeof SystemVolume.getVolume === 'function') {
+            const res = await SystemVolume.getVolume();
+            if (res && typeof res.level === 'number') {
+              const vol = res.level > 1 ? res.level / 100 : res.level;
+              setVolumeLevel(Math.max(0, Math.min(1, vol)));
+            } else if (res && typeof res.volume === 'number') {
+              setVolumeLevel(Math.max(0, Math.min(1, res.volume)));
+            }
+          }
+        } catch {}
+      };
+      void fetchInitialVolume();
     }
     return () => {
       if (Capacitor.isNativePlatform()) {
         StatusBar.show().catch(() => {});
         void ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+        try {
+          if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
+            void NativePlayer.setImmersive({ enabled: false });
+          }
+          if (NativePlayer && typeof NativePlayer.stop === 'function') {
+            void NativePlayer.stop();
+          }
+        } catch {
+          // Ignore
+        }
       }
     };
   }, []);
@@ -1581,6 +1605,17 @@ export function VideoPlayerModal({
   }, [effectivePlaybackSec, subCues, subOffsetSec]);
 
   const togglePlay = useCallback(() => {
+    if (Capacitor.isNativePlatform() && !multiViewOpen) {
+      if (isPlaying) {
+        userPausedRef.current = true;
+        setIsPlaying(false);
+        try { if (NativePlayer?.pause) void NativePlayer.pause(); } catch {}
+      } else {
+        userPausedRef.current = false;
+        setIsPlaying(true);
+        try { if (NativePlayer?.resume) void NativePlayer.resume(); } catch {}
+      }
+    }
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
@@ -1591,7 +1626,7 @@ export function VideoPlayerModal({
       video.pause();
     }
     revealHud();
-  }, [revealHud]);
+  }, [isPlaying, multiViewOpen, revealHud]);
 
   const stopPlayback = useCallback(() => {
     const video = videoRef.current;
@@ -1610,7 +1645,16 @@ export function VideoPlayerModal({
       video.removeAttribute('src');
       video.load();
     }
-    void lockNativeOrientation('unlock');
+    if (Capacitor.isNativePlatform()) {
+      try {
+        if (NativePlayer && typeof NativePlayer.stop === 'function') void NativePlayer.stop();
+        if (NativePlayer && typeof NativePlayer.setImmersive === 'function') void NativePlayer.setImmersive({ enabled: false });
+        ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+        StatusBar.show().catch(() => {});
+      } catch {}
+    } else {
+      void lockNativeOrientation('unlock');
+    }
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     }
@@ -1644,6 +1688,13 @@ export function VideoPlayerModal({
         const next = Math.max(0, Math.min(maxDur, video.currentTime + deltaSec));
         video.currentTime = next;
         setCurrentTime(next);
+        if (Capacitor.isNativePlatform() && !multiViewOpen) {
+          try {
+            if (NativePlayer && typeof NativePlayer.seekTo === 'function') {
+              void NativePlayer.seekTo({ position: Math.round(next) });
+            }
+          } catch {}
+        }
       }
 
       setSeekFlash({
@@ -2399,9 +2450,12 @@ export function VideoPlayerModal({
       videoRef.current.muted = clamped === 0;
     }
     if (Capacitor.isNativePlatform()) {
+      const pct = Math.round(clamped * 100);
       try {
-        if (SystemVolume && typeof SystemVolume.setVolume === 'function') {
-          await SystemVolume.setVolume({ level: Math.round(clamped * 100) });
+        if (NativePlayer && typeof NativePlayer.setVolume === 'function') {
+          await NativePlayer.setVolume({ level: pct });
+        } else if (SystemVolume && typeof SystemVolume.setVolume === 'function') {
+          await SystemVolume.setVolume({ level: pct });
         }
       } catch {
         // Fallback
@@ -2416,6 +2470,16 @@ export function VideoPlayerModal({
       try {
         await ScreenOrientation.lock({ orientation: 'landscape' });
         await StatusBar.hide();
+        if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
+          await NativePlayer.setImmersive({ enabled: true });
+        }
+        if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
+          await NativePlayer.updateLayout({
+            isPortrait: false,
+            width: window.innerWidth,
+            height: window.innerHeight,
+          });
+        }
       } catch {
         // Ignore
       }
@@ -2434,6 +2498,17 @@ export function VideoPlayerModal({
       try {
         await ScreenOrientation.lock({ orientation: 'portrait' });
         await StatusBar.show();
+        if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
+          await NativePlayer.setImmersive({ enabled: false });
+        }
+        if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
+          const h = Math.round((window.innerWidth * 9) / 16);
+          await NativePlayer.updateLayout({
+            isPortrait: true,
+            width: window.innerWidth,
+            height: h,
+          });
+        }
       } catch {
         // Ignore
       }
@@ -2515,6 +2590,67 @@ export function VideoPlayerModal({
     !multiViewOpen &&
     viewportSize.height > viewportSize.width &&
     viewportSize.width < 900;
+
+  // Native ExoPlayer lifecycle bridge for instant playback on Android (Zero Buffering on Live TV, Series & Movies)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || multiViewOpen) return;
+
+    const rawDirectUrl =
+      item.type === 'live' && playlist.serverUrl && playlist.username && playlist.password && item.streamId
+        ? `${playlist.serverUrl.replace(/\/+$/, '')}/live/${playlist.username}/${playlist.password}/${item.streamId}.ts`
+        : (catchupOverrideUrl || item.streamUrl);
+
+    const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
+    const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
+    const boxHeight = isPortraitLayout ? Math.round((screenW * 9) / 16) : screenH;
+
+    try {
+      if (NativePlayer && typeof NativePlayer.play === 'function') {
+        void NativePlayer.play({
+          url: rawDirectUrl,
+          headers: {
+            'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+          },
+          isPortrait: isPortraitLayout,
+          height: boxHeight,
+          width: screenW,
+          mode: aspectMode,
+        });
+        clearLoadingState();
+        setIsPlaying(true);
+      }
+    } catch {
+      // Fallback
+    }
+
+    return () => {
+      try {
+        if (NativePlayer && typeof NativePlayer.stop === 'function') {
+          void NativePlayer.stop();
+        }
+      } catch {}
+    };
+  }, [aspectMode, catchupOverrideUrl, clearLoadingState, isPortraitLayout, item, multiViewOpen, playlist, retryToken]);
+
+  // Sizing & aspect ratio updates when orientation changes
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || multiViewOpen) return;
+    try {
+      const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
+      const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
+      const boxHeight = isPortraitLayout ? Math.round((screenW * 9) / 16) : screenH;
+      if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
+        void NativePlayer.updateLayout({
+          isPortrait: isPortraitLayout,
+          height: boxHeight,
+          width: screenW,
+        });
+      }
+      if (NativePlayer && typeof NativePlayer.setResizeMode === 'function') {
+        void NativePlayer.setResizeMode({ mode: aspectMode });
+      }
+    } catch {}
+  }, [aspectMode, isPortraitLayout, multiViewOpen]);
 
   const barsVisible =
     !isLocked &&
@@ -2683,10 +2819,7 @@ export function VideoPlayerModal({
     } else if (g.zone === 'right') {
       const nextVol = Math.max(0, Math.min(1, g.initialValue + deltaRatio));
       applyVolumeChange(nextVol);
-      setGestureHud({
-        type: 'volume',
-        percent: Math.round(nextVol * 100),
-      });
+      revealHud();
     }
   };
 
@@ -2835,27 +2968,15 @@ export function VideoPlayerModal({
         </div>
       )}
 
-      {/* Vertical Brightness & Volume Swipe Gesture HUD */}
-      {gestureHud && (
+      {/* Vertical Brightness Swipe Gesture HUD (Right-side Volume uses Single Dedicated Pill Slider) */}
+      {gestureHud && gestureHud.type === 'brightness' && (
         <div
-          className={`pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/80 px-3 py-3.5 shadow-2xl backdrop-blur-md ${
-            gestureHud.type === 'brightness' ? 'left-4 sm:left-10' : 'right-4 sm:right-10'
-          }`}
+          className="pointer-events-none absolute top-1/2 z-30 -translate-y-1/2 left-4 sm:left-10 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/80 px-3 py-3.5 shadow-2xl backdrop-blur-md"
         >
-          {gestureHud.type === 'brightness' ? (
-            <Sun className="h-4 w-4 text-amber-300" />
-          ) : gestureHud.percent === 0 ? (
-            <VolumeX className="h-4 w-4 text-rose-400" />
-          ) : (
-            <Volume2 className="h-4 w-4 text-blue-400" />
-          )}
+          <Sun className="h-4 w-4 text-amber-300" />
           <div className="relative h-24 sm:h-32 w-1.5 overflow-hidden rounded-full bg-white/20">
             <div
-              className={`absolute bottom-0 inset-x-0 rounded-full ${
-                gestureHud.type === 'brightness'
-                  ? 'bg-gradient-to-t from-amber-500 to-amber-300'
-                  : 'bg-gradient-to-t from-blue-600 to-cyan-400'
-              }`}
+              className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-amber-500 to-amber-300"
               style={{ height: `${gestureHud.percent}%` }}
             />
           </div>
@@ -2877,7 +2998,7 @@ export function VideoPlayerModal({
       )}
 
       {/* Loading Spinner (Opaque dark backdrop before first frame to hide Android default grey play poster) */}
-      {loading && !errorMsg && (
+      {loading && !errorMsg && !Capacitor.isNativePlatform() && (
         <div
           className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center ${
             hasPlaybackStartedRef.current ? 'bg-[#09090b]/70 backdrop-blur-[2px]' : 'bg-[#09090b]'
@@ -2898,7 +3019,9 @@ export function VideoPlayerModal({
     <div
       ref={containerRef}
       className={`fixed inset-0 z-50 flex flex-col text-white select-none ${
-        isPortraitLayout ? 'bg-[#090B10]' : 'bg-[#09090b]'
+        Capacitor.isNativePlatform() && !multiViewOpen
+          ? 'bg-transparent'
+          : isPortraitLayout ? 'bg-[#090B10]' : 'bg-[#09090b]'
       }`}
       role="dialog"
       aria-modal="true"
@@ -2925,8 +3048,12 @@ export function VideoPlayerModal({
                 Capacitor.isNativePlatform() ? 'pt-10' : 'pt-1'
               }`
             : isPortraitLayout
-              ? 'relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden bg-[#09090b] touch-none'
-              : 'relative flex-1 flex items-center justify-center overflow-hidden bg-[#09090b] touch-none'
+              ? `relative w-full aspect-video shrink-0 flex items-center justify-center overflow-hidden touch-none ${
+                  Capacitor.isNativePlatform() && !multiViewOpen ? 'bg-transparent' : 'bg-[#09090b]'
+                }`
+              : `relative flex-1 flex items-center justify-center overflow-hidden touch-none ${
+                  Capacitor.isNativePlatform() && !multiViewOpen ? 'bg-transparent' : 'bg-[#09090b]'
+                }`
         }
         onMouseMove={() => {
           if (!isLocked && isPlaying && !anyModalOpen) revealHud();
@@ -2941,7 +3068,9 @@ export function VideoPlayerModal({
           className={
             multiViewOpen
               ? 'relative h-full w-full flex items-center justify-center overflow-hidden rounded-lg border border-blue-500/60 bg-[#09090b]'
-              : 'relative h-full w-full flex items-center justify-center overflow-hidden bg-[#09090b]'
+              : `relative h-full w-full flex items-center justify-center overflow-hidden ${
+                  Capacitor.isNativePlatform() && !multiViewOpen ? 'bg-transparent' : 'bg-[#09090b]'
+                }`
           }
         >
           <video
@@ -3107,8 +3236,10 @@ export function VideoPlayerModal({
             style={{
               filter: brightness < 0.99 ? `brightness(${brightness})` : undefined,
             }}
-            className={`pointer-events-none z-0 bg-[#09090b] transition-opacity duration-200 ${
-              videoDisabled ? 'opacity-0' : 'opacity-100'
+            className={`pointer-events-none z-0 transition-opacity duration-200 ${
+              Capacitor.isNativePlatform() && !multiViewOpen
+                ? 'opacity-0 bg-transparent'
+                : videoDisabled ? 'opacity-0 bg-[#09090b]' : 'opacity-100 bg-[#09090b]'
             } ${
               aspectMode === 'fit'
                 ? 'h-full w-full object-contain'
@@ -3495,11 +3626,11 @@ export function VideoPlayerModal({
               </button>
             </div>
 
-            {/* Right Side: Vertical Volume Pill Slider with Mute Toggle / Percentage */}
+            {/* Right Side: Single Vertical Volume Pill Slider with Mute Toggle / Percentage */}
             <div
               data-player-ui="true"
               onClick={(e) => e.stopPropagation()}
-              className={`absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2 py-3 backdrop-blur-md transition-opacity duration-200 ${
+              className={`absolute right-3 sm:right-5 mr-6 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/65 px-2 py-3 backdrop-blur-md transition-opacity duration-200 ${
                 barsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -4122,7 +4253,7 @@ export function VideoPlayerModal({
           </div>
 
           {/* Scrollable Channel / Movie Identity + Current Program + Live EPG List */}
-          <div className={`flex-1 overflow-y-auto px-4 py-4 space-y-4 ${Capacitor.isNativePlatform() ? 'pb-16' : 'pb-10'}`}>
+          <div className={`flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-[#090B10] ${Capacitor.isNativePlatform() ? 'pb-24' : 'pb-10'}`}>
             {/* Channel / Movie Header Card */}
             <div className="flex items-start gap-3.5 rounded-2xl border border-white/8 bg-[#11151F] p-3.5">
               <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#171C28]">

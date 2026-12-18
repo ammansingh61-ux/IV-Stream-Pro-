@@ -3019,11 +3019,6 @@ export function VideoPlayerModal({
         className="hidden"
       />
 
-      {/* Clean dark top status-bar spacer in Portrait mode */}
-      {isPortraitLayout && !multiViewOpen && (
-        <div className="h-8 shrink-0 bg-[#09090b]" />
-      )}
-
       {/* Video Stage (16:9 top box in Portrait, Fullscreen in Landscape, 2x2 Grid in MultiView) */}
       <div
         className={
@@ -3369,7 +3364,7 @@ export function VideoPlayerModal({
           <div
             data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-0 inset-x-0 z-30 flex items-center justify-between p-3 pointer-events-auto"
+            className="absolute top-0 inset-x-0 z-30 flex items-center justify-between p-3 pt-8 pointer-events-auto"
           >
             <button
               type="button"

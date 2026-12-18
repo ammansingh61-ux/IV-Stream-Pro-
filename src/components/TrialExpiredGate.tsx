@@ -39,7 +39,7 @@ export function TrialExpiredGate({
   const checkoutBtnRef = useRef<HTMLButtonElement | null>(null);
   const keyInputRef = useRef<HTMLInputElement | null>(null);
 
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
+  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
     licenseConfig.checkoutUrl
   )}`;
   const shortDisplayUrl = licenseConfig.checkoutUrl.replace(/^https?:\/\//i, '');
@@ -145,9 +145,9 @@ export function TrialExpiredGate({
               <img
                 src={qrCodeUrl}
                 alt="QR Code to unlock iMStream Lifetime for $6.99"
-                width={176}
-                height={176}
-                className="h-40 w-40 sm:h-44 sm:w-44 object-contain"
+                width={220}
+                height={220}
+                className="h-44 w-44 object-contain"
               />
             </div>
             <div className="space-y-0.5 max-w-full">

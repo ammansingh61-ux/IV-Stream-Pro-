@@ -63,8 +63,8 @@ export const CURRENT_APP_VERSION = '1.0.0';
 // LIFETIME LICENSE & GUMROAD CHECKOUT CONFIGURATION
 // Paste your live $6.99 product checkout URL and Gumroad Product ID below:
 // ============================================================================
-export const CHECKOUT_URL = 'https://gumroad.com';
-export const GUMROAD_PRODUCT_ID = 'YOUR_PRODUCT_ID';
+export const CHECKOUT_URL = 'https://ammansingh.gumroad.com/l/ktlfno?wanted=true';
+export const GUMROAD_PRODUCT_ID = 'RdYNSQNSLVqd9-2RgvCIwg==';
 export const MASTER_UNLOCK_CODE = 'IMSTREAM-PRO-VIP';
 
 const STORAGE_KEYS = {

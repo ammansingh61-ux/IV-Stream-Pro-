@@ -1,7 +1,7 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
-export const DEFAULT_CHECKOUT_URL = 'https://gumroad.com';
-export const DEFAULT_GUMROAD_PRODUCT_ID = 'YOUR_PRODUCT_ID';
+export const DEFAULT_CHECKOUT_URL = 'https://ammansingh.gumroad.com/l/ktlfno?wanted=true';
+export const DEFAULT_GUMROAD_PRODUCT_ID = 'RdYNSQNSLVqd9-2RgvCIwg==';
 export const DEFAULT_MASTER_UNLOCK_CODE = 'IMSTREAM-PRO-VIP';
 
 export const TRIAL_START_STORAGE_KEY = 'imstream_trial_start';
@@ -130,10 +130,9 @@ async function verifyGumroadLicenseRequest(
   licenseKey: string
 ): Promise<GumroadVerifyResponse> {
   const endpoint = 'https://api.gumroad.com/v2/licenses/verify';
-  const bodyParams = new URLSearchParams({
-    product_id: productId,
-    license_key: licenseKey,
-  });
+  const formBody = `product_id=${encodeURIComponent(
+    productId
+  )}&license_key=${encodeURIComponent(licenseKey.trim())}`;
 
   try {
     const response = await fetch(endpoint, {
@@ -142,7 +141,7 @@ async function verifyGumroadLicenseRequest(
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
       },
-      body: bodyParams.toString(),
+      body: formBody,
     });
     const data = (await response.json()) as GumroadVerifyResponse;
     return data;
@@ -154,7 +153,7 @@ async function verifyGumroadLicenseRequest(
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: 'application/json',
         },
-        data: bodyParams.toString(),
+        data: formBody,
       });
       if (nativeRes.data && typeof nativeRes.data === 'object') {
         return nativeRes.data as GumroadVerifyResponse;
@@ -189,8 +188,8 @@ export async function verifyAndActivateLicenseKey(
   // 2. Verify with Gumroad Licenses API
   try {
     const data = await verifyGumroadLicenseRequest(config.productId, enteredKey);
-    const uses = typeof data.uses === 'number' ? data.uses : 1;
-    if (data.success === true && uses <= 3) {
+    const uses = typeof data.uses === 'number' ? data.uses : Number(data.uses ?? 1);
+    if (data.success === true && Number.isFinite(uses) && uses <= 3) {
       setProUnlocked(enteredKey);
       return { ok: true, message: 'Lifetime Pro Unlocked!' };
     }

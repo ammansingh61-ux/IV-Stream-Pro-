@@ -41,11 +41,22 @@ jobs:
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
 
           p = "android/app/src/main/AndroidManifest.xml"
-          open(p, "w").write(open(p).read().replace("android:exported=\"true\"", "android:exported=\"true\" android:supportsPictureInPicture=\"true\"", 1))
-
-          m = "android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java"
-          open(m, "w").write(open(m).read().replace("super.onCreate(savedInstanceState);", "registerPlugin(NativePlayerPlugin.class);\n        super.onCreate(savedInstanceState);"))
+          ms = open(p).read()
+          open(p, "w").write(ms.replace("android:launchMode=\"singleTask\"", "android:launchMode=\"singleTask\" android:supportsPictureInPicture=\"true\"", 1))
           '
+          cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
+          package com.imstream.mediaplayer;
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(NativePlayerPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
           package com.imstream.mediaplayer;
           import android.content.Context;

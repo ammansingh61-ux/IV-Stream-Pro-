@@ -1471,6 +1471,90 @@ export default function App() {
         playingState ? 'bg-transparent' : 'bg-[#06070A]'
       } text-slate-100`}
     >
+      {syncStatus && (
+        <div className="fixed top-10 left-4 right-4 z-[9999] pointer-events-auto">
+          {syncStatus.error ? (
+            <div className="mx-auto max-w-lg rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                  <span className="truncate font-medium">{syncStatus.error}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSyncStatus(null);
+                      setConnectModalTab('xtream');
+                    }}
+                    className="rounded-lg bg-rose-500/25 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/40"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncStatus(null)}
+                    aria-label="Dismiss error"
+                    className="flex h-6 w-6 items-center justify-center rounded-lg text-rose-300 hover:bg-white/10"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : syncStatus.completed ? (
+            <div className="mx-auto max-w-lg rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="truncate font-semibold">
+                    Playlist Ready (100%)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearSyncDoneTimer();
+                    setSyncStatus(null);
+                  }}
+                  aria-label="Dismiss notification"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg text-emerald-300 hover:bg-white/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div className="h-full w-full rounded-full bg-emerald-400" />
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto max-w-lg rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-3 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0 text-blue-400" />
+                  <span className="truncate font-bold text-sm">
+                    {syncStatus.stage} · {syncStatus.percent}%
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelBackgroundSync}
+                  className="shrink-0 rounded-lg border border-blue-400/30 bg-blue-600/20 px-2.5 py-1 text-xs font-semibold text-blue-100 hover:bg-blue-600/35"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-300"
+                  style={{ width: `${Math.max(4, Math.min(100, syncStatus.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main app layout wrapper - hidden while Video Player is active so nothing bleeds through */}
       <div className={`app-layout-wrapper ${playingState ? 'hidden' : ''}`}>
         <HeaderBar

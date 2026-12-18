@@ -569,55 +569,7 @@ export function VideoPlayerModal({
   const [retryToken, setRetryToken] = useState(0);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const [useWebSplitPlayer, setUseWebSplitPlayer] = useState(false);
 
-  // Native C++ ExoPlayer auto-launch on Android for instant playback (Zero WebView Buffering)
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform() || useWebSplitPlayer) return;
-    let cancelled = false;
-    const launchNativePlayer = async () => {
-      try {
-        const rawDirectUrl = item.type === 'live' && playlist.serverUrl && playlist.username && playlist.password && item.streamId
-          ? `${playlist.serverUrl.replace(/\/+$/, '')}/live/${playlist.username}/${playlist.password}/${item.streamId}.ts`
-          : (catchupOverrideUrl || item.streamUrl);
-
-        await ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
-        await StatusBar.hide().catch(() => {});
-
-        await CapacitorVideoPlayer.initPlayer({
-          mode: 'fullscreen',
-          url: rawDirectUrl,
-          playerId: 'fullscreen',
-          componentTag: 'div',
-          title: item.name,
-          pipEnabled: true,
-          bkmodeEnabled: true,
-          showControls: true,
-        });
-      } catch {
-        if (!cancelled) setUseWebSplitPlayer(true);
-      }
-    };
-    void launchNativePlayer();
-    return () => {
-      cancelled = true;
-    };
-  }, [catchupOverrideUrl, item, playlist, useWebSplitPlayer]);
-
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
-    const handleNativeExit = () => {
-      void ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
-      void StatusBar.show().catch(() => {});
-      onClose();
-    };
-    window.addEventListener('jeepCapVideoPlayerExit', handleNativeExit);
-    window.addEventListener('jeepCapVideoPlayerEnded', handleNativeExit);
-    return () => {
-      window.removeEventListener('jeepCapVideoPlayerExit', handleNativeExit);
-      window.removeEventListener('jeepCapVideoPlayerEnded', handleNativeExit);
-    };
-  }, [onClose]);
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
@@ -2495,6 +2447,67 @@ export function VideoPlayerModal({
       }
     }
   }, []);
+
+  // Automatic physical phone tilt / orientation sensor rotation listener
+  useEffect(() => {
+    let landscapeTimer: number | null = null;
+    let portraitTimer: number | null = null;
+
+    const handleOrientationChange = (e: DeviceOrientationEvent) => {
+      const beta = e.beta;
+      const gamma = e.gamma;
+      if (beta === null || gamma === null) return;
+
+      if (Math.abs(gamma) > 45 && Math.abs(beta) < 45) {
+        if (!landscapeTimer && !isFullscreen) {
+          landscapeTimer = window.setTimeout(() => {
+            void enterLandscapeFullscreen();
+          }, 400);
+        }
+        if (portraitTimer) {
+          window.clearTimeout(portraitTimer);
+          portraitTimer = null;
+        }
+      } else if (Math.abs(beta) > 50) {
+        if (!portraitTimer && isFullscreen) {
+          portraitTimer = window.setTimeout(() => {
+            void exitLandscapeFullscreen();
+          }, 400);
+        }
+        if (landscapeTimer) {
+          window.clearTimeout(landscapeTimer);
+          landscapeTimer = null;
+        }
+      }
+    };
+
+    if (typeof window !== 'undefined' && 'DeviceOrientationEvent' in window) {
+      window.addEventListener('deviceorientation', handleOrientationChange, true);
+    }
+
+    const onScreenOrientationChange = () => {
+      if (screen.orientation?.type?.includes('landscape')) {
+        if (!isFullscreen) void enterLandscapeFullscreen();
+      } else if (screen.orientation?.type?.includes('portrait')) {
+        if (isFullscreen) void exitLandscapeFullscreen();
+      }
+    };
+
+    if (typeof screen !== 'undefined' && screen.orientation) {
+      screen.orientation.addEventListener('change', onScreenOrientationChange);
+    }
+
+    return () => {
+      if (landscapeTimer) window.clearTimeout(landscapeTimer);
+      if (portraitTimer) window.clearTimeout(portraitTimer);
+      if (typeof window !== 'undefined' && 'DeviceOrientationEvent' in window) {
+        window.removeEventListener('deviceorientation', handleOrientationChange, true);
+      }
+      if (typeof screen !== 'undefined' && screen.orientation) {
+        screen.orientation.removeEventListener('change', onScreenOrientationChange);
+      }
+    };
+  }, [enterLandscapeFullscreen, exitLandscapeFullscreen, isFullscreen]);
 
   const isPortraitLayout =
     !isFullscreen &&

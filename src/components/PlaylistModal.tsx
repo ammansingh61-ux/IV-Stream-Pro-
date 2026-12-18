@@ -108,7 +108,6 @@ export function PlaylistModal({
   onRegisterBackHandler,
 }: PlaylistModalProps) {
   const isNative = Capacitor.isNativePlatform();
-  const defaultProxyState = isNative ? false : defaultProxyEnabled;
 
   const [tab, setTab] = useState<ModalTab>(initialTab);
   const [loading, setLoading] = useState(false);
@@ -120,18 +119,15 @@ export function PlaylistModal({
   const [xtreamServer, setXtreamServer] = useState('');
   const [xtreamUser, setXtreamUser] = useState('');
   const [xtreamPass, setXtreamPass] = useState('');
-  const [xtreamProxy, setXtreamProxy] = useState(defaultProxyState);
 
   // M3U URL form state
   const [m3uName, setM3uName] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
   const [m3uEpgUrl, setM3uEpgUrl] = useState('');
-  const [m3uProxy, setM3uProxy] = useState(defaultProxyState);
 
   // M3U File / Paste state
   const [fileNameLabel, setFileNameLabel] = useState('');
   const [rawM3uText, setRawM3uText] = useState('');
-  const [fileProxy, setFileProxy] = useState(defaultProxyState);
 
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -153,7 +149,6 @@ export function PlaylistModal({
   const [editM3uUrl, setEditM3uUrl] = useState('');
   const [editEpgUrl, setEditEpgUrl] = useState('');
   const [editRawM3uText, setEditRawM3uText] = useState('');
-  const [editProxy, setEditProxy] = useState(true);
   const [editResync, setEditResync] = useState(false);
 
   const editingPlaylist = editingPlaylistId
@@ -204,7 +199,6 @@ export function PlaylistModal({
     setEditM3uUrl(pl.m3uUrl || '');
     setEditEpgUrl(pl.epgUrl || '');
     setEditRawM3uText('');
-    setEditProxy(pl.useProxy);
     setEditResync(false);
   };
 
@@ -223,7 +217,7 @@ export function PlaylistModal({
       serverUrl,
       username,
       password,
-      useProxy: xtreamProxy,
+      useProxy: false,
     });
     onClose();
   };
@@ -240,7 +234,7 @@ export function PlaylistModal({
       name: m3uName.trim(),
       url,
       epgUrl: m3uEpgUrl.trim() || undefined,
-      useProxy: m3uProxy,
+      useProxy: false,
     });
     onClose();
   };
@@ -265,7 +259,7 @@ export function PlaylistModal({
     onStartM3uFileConnect({
       name: fileNameLabel.trim() || 'Local M3U List',
       content: rawM3uText,
-      useProxy: fileProxy,
+      useProxy: false,
     });
     onClose();
   };
@@ -392,7 +386,7 @@ export function PlaylistModal({
             serverUrl: conn.normalizedServerUrl,
             username: nextUser,
             password: nextPass,
-            useProxy: editProxy,
+            useProxy: false,
             accountInfo: conn.accountInfo,
             serverInfo: conn.serverInfo,
             categories: conn.categories,
@@ -416,7 +410,7 @@ export function PlaylistModal({
           onPlaylistUpdated({
             ...editingPlaylist,
             name: nextName,
-            useProxy: editProxy,
+            useProxy: false,
           });
         }
       } else if (editingPlaylist.sourceType === 'm3u_url') {
@@ -434,7 +428,7 @@ export function PlaylistModal({
               name: nextName,
               m3uUrl: nextUrl,
               epgUrl: editEpgUrl.trim() || undefined,
-              useProxy: editProxy,
+              useProxy: false,
               lastSynced: Date.now(),
               categories: parsed.categories,
               counts: parsed.counts,
@@ -446,7 +440,7 @@ export function PlaylistModal({
             ...editingPlaylist,
             name: nextName,
             epgUrl: editEpgUrl.trim() || undefined,
-            useProxy: editProxy,
+            useProxy: false,
           });
         }
       } else if (editingPlaylist.sourceType === 'm3u_file') {
@@ -460,7 +454,7 @@ export function PlaylistModal({
             {
               ...editingPlaylist,
               name: nextName,
-              useProxy: editProxy,
+              useProxy: false,
               lastSynced: Date.now(),
               categories: parsed.categories,
               counts: parsed.counts,
@@ -471,14 +465,14 @@ export function PlaylistModal({
           onPlaylistUpdated({
             ...editingPlaylist,
             name: nextName,
-            useProxy: editProxy,
+            useProxy: false,
           });
         }
       } else {
         onPlaylistUpdated({
           ...editingPlaylist,
           name: nextName,
-          useProxy: editProxy,
+          useProxy: false,
         });
       }
 
@@ -623,23 +617,6 @@ export function PlaylistModal({
                 </div>
               </div>
 
-              <label className="flex items-start gap-3 rounded-xl border border-white/8 bg-[#10141D] p-3.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={xtreamProxy}
-                  onChange={(e) => setXtreamProxy(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0E14] text-blue-600 focus:ring-blue-500"
-                />
-                <div className="text-xs">
-                  <span className="font-semibold text-white">
-                    Enable Built-in Stream Proxy (Recommended)
-                  </span>
-                  <p className="mt-0.5 text-slate-400">
-                    Routes HTTP &amp; CORS-restricted streams through the server so they play reliably in the browser.
-                  </p>
-                </div>
-              </label>
-
               <button
                 type="submit"
                 disabled={loading}
@@ -691,23 +668,6 @@ export function PlaylistModal({
                   className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#121620] px-3.5 font-mono text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
-
-              <label className="flex items-start gap-3 rounded-xl border border-white/8 bg-[#10141D] p-3.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={m3uProxy}
-                  onChange={(e) => setM3uProxy(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0E14] text-blue-600 focus:ring-blue-500"
-                />
-                <div className="text-xs">
-                  <span className="font-semibold text-white">
-                    Enable Built-in Stream Proxy
-                  </span>
-                  <p className="mt-0.5 text-slate-400">
-                    Automatically proxies stream playback to prevent browser CORS or mixed-content blocks.
-                  </p>
-                </div>
-              </label>
 
               <button
                 type="submit"
@@ -765,23 +725,6 @@ export function PlaylistModal({
                   className="w-full rounded-xl border border-white/10 bg-[#121620] p-3 font-mono text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
-
-              <label className="flex items-start gap-3 rounded-xl border border-white/8 bg-[#10141D] p-3.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={fileProxy}
-                  onChange={(e) => setFileProxy(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0E14] text-blue-600 focus:ring-blue-500"
-                />
-                <div className="text-xs">
-                  <span className="font-semibold text-white">
-                    Enable Built-in Stream Proxy
-                  </span>
-                  <p className="mt-0.5 text-slate-400">
-                    Recommended when playing external IPTV HTTP/HLS feeds inside the web player.
-                  </p>
-                </div>
-              </label>
 
               <button
                 type="submit"
@@ -953,23 +896,6 @@ export function PlaylistModal({
                   </div>
                 </div>
               )}
-
-              <label className="flex items-start gap-3 rounded-xl border border-white/8 bg-[#10141D] p-3.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editProxy}
-                  onChange={(e) => setEditProxy(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0B0E14] text-blue-600 focus:ring-blue-500"
-                />
-                <div className="text-xs">
-                  <span className="font-semibold text-white">
-                    Enable Built-in Stream Proxy
-                  </span>
-                  <p className="mt-0.5 text-slate-400">
-                    Routes HTTP and CORS-restricted streams through the server proxy.
-                  </p>
-                </div>
-              </label>
 
               {(editingPlaylist.sourceType === 'xtream' ||
                 editingPlaylist.sourceType === 'm3u_url') && (

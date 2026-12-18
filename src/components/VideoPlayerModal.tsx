@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { StatusBar } from '@capacitor/status-bar';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
+import { CapacitorVideoPlayer } from 'capacitor-video-player';
 import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import muxjs from 'mux.js';
 import shaka from 'shaka-player';
+
+const SystemVolume = registerPlugin<any>('SystemVolume');
 import {
   AlertCircle,
   ArrowLeft,
@@ -564,6 +568,78 @@ export function VideoPlayerModal({
   const [loading, setLoading] = useState(true);
   const [retryToken, setRetryToken] = useState(0);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const [useWebSplitPlayer, setUseWebSplitPlayer] = useState(false);
+
+  // Native C++ ExoPlayer auto-launch on Android for instant playback (Zero WebView Buffering)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || useWebSplitPlayer) return;
+    let cancelled = false;
+    const launchNativePlayer = async () => {
+      try {
+        const rawDirectUrl = item.type === 'live' && playlist.serverUrl && playlist.username && playlist.password && item.streamId
+          ? `${playlist.serverUrl.replace(/\/+$/, '')}/live/${playlist.username}/${playlist.password}/${item.streamId}.ts`
+          : (catchupOverrideUrl || item.streamUrl);
+
+        await ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
+        await StatusBar.hide().catch(() => {});
+
+        await CapacitorVideoPlayer.initPlayer({
+          mode: 'fullscreen',
+          url: rawDirectUrl,
+          playerId: 'fullscreen',
+          componentTag: 'div',
+          title: item.name,
+          pipEnabled: true,
+          bkmodeEnabled: true,
+          showControls: true,
+        });
+      } catch {
+        if (!cancelled) setUseWebSplitPlayer(true);
+      }
+    };
+    void launchNativePlayer();
+    return () => {
+      cancelled = true;
+    };
+  }, [catchupOverrideUrl, item, playlist, useWebSplitPlayer]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const handleNativeExit = () => {
+      void ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+      void StatusBar.show().catch(() => {});
+      onClose();
+    };
+    window.addEventListener('jeepCapVideoPlayerExit', handleNativeExit);
+    window.addEventListener('jeepCapVideoPlayerEnded', handleNativeExit);
+    return () => {
+      window.removeEventListener('jeepCapVideoPlayerExit', handleNativeExit);
+      window.removeEventListener('jeepCapVideoPlayerEnded', handleNativeExit);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) {
+      StatusBar.hide().catch(() => {});
+      if (SystemVolume && typeof SystemVolume.getVolume === 'function') {
+        void SystemVolume.getVolume().then((res: any) => {
+          if (res && typeof res.level === 'number') {
+            const vol = res.level > 1 ? res.level / 100 : res.level;
+            setVolumeLevel(Math.max(0, Math.min(1, vol)));
+          } else if (res && typeof res.volume === 'number') {
+            setVolumeLevel(Math.max(0, Math.min(1, res.volume)));
+          }
+        }).catch(() => {});
+      }
+    }
+    return () => {
+      if (Capacitor.isNativePlatform()) {
+        StatusBar.show().catch(() => {});
+        void ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+      }
+    };
+  }, []);
 
   // HUD, Info, MultiView & Screen Lock
   const [showHud, setShowHud] = useState(true);
@@ -2362,11 +2438,62 @@ export function VideoPlayerModal({
     setNativeScreenBrightness(clamped);
   }, []);
 
-  const applyVolumeChange = useCallback((val: number) => {
+  const applyVolumeChange = useCallback(async (val: number) => {
     const clamped = Math.max(0, Math.min(1, val));
     setVolumeLevel(clamped);
     setIsMuted(clamped === 0);
+    if (videoRef.current) {
+      videoRef.current.volume = clamped;
+      videoRef.current.muted = clamped === 0;
+    }
+    if (Capacitor.isNativePlatform()) {
+      try {
+        if (SystemVolume && typeof SystemVolume.setVolume === 'function') {
+          await SystemVolume.setVolume({ level: Math.round(clamped * 100) });
+        }
+      } catch {
+        // Fallback
+      }
+    }
     void setNativeMediaVolume(clamped, videoRef.current);
+  }, []);
+
+  const enterLandscapeFullscreen = useCallback(async () => {
+    setIsFullscreen(true);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await ScreenOrientation.lock({ orientation: 'landscape' });
+        await StatusBar.hide();
+      } catch {
+        // Ignore
+      }
+    } else {
+      try {
+        await document.documentElement.requestFullscreen();
+      } catch {
+        // Ignore
+      }
+    }
+  }, []);
+
+  const exitLandscapeFullscreen = useCallback(async () => {
+    setIsFullscreen(false);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await ScreenOrientation.lock({ orientation: 'portrait' });
+        await StatusBar.show();
+      } catch {
+        // Ignore
+      }
+    } else {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // Ignore
+      }
+    }
   }, []);
 
   const isPortraitLayout =

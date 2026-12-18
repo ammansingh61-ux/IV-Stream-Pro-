@@ -12,6 +12,7 @@
         "@google/genai": "^2.4.0",
         "@tailwindcss/vite": "^4.3.3",
         "@vitejs/plugin-react": "^6.1.1",
+        "capacitor-video-player": "^6.0.2",
         "dotenv": "^17.2.3",
         "express": "^4.21.2",
         "hls.js": "^1.7.5",
@@ -349,6 +350,8 @@
     "call-bound": ["call-bound@1.0.4", "", { "dependencies": { "call-bind-apply-helpers": "^1.0.2", "get-intrinsic": "^1.3.0" } }, "sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg=="],
 
     "caniuse-lite": ["caniuse-lite@1.0.30001834", "", {}, "sha512-m7Jffh8Vc/0K0JdR3aX6Z7iwvq1uzJpGUCTdaiQwBCv2XY7RTB1+m4n102UYldosdAgKCDoilszszKnFxIetPA=="],
+
+    "capacitor-video-player": ["capacitor-video-player@6.0.2", "", { "peerDependencies": { "@capacitor/core": "^6.0.0", "hls.js": "^1.4.0" } }, "sha512-FMrl6ttbh+IB9XWTrVmeGliENzL9r4WAMf0DpBz5H5NSoENZPb35MouwTPiSLicWgt8iRvVLHT7SvQxveytr3w=="],
 
     "content-disposition": ["content-disposition@0.5.4", "", { "dependencies": { "safe-buffer": "5.2.1" } }, "sha512-FveZTNuGw04cxlAiWbzi6zTAL/lhehaWbTtgluJh4/E95DqMwTmha3KZN1aAWA8cFIhHzMZUvLevkw5Rqk+tSQ=="],
 

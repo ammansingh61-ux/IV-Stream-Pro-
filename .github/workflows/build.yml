@@ -3,6 +3,8 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,6 +32,8 @@ jobs:
           printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android || true
+          mkdir -p android/app/src/main/res/xml
+          printf '<?xml version="1.0" encoding="utf-8"?><paths><external-files-path name="external_files" path="." /><cache-path name="cache" path="." /></paths>' > android/app/src/main/res/xml/provider_paths.xml
           python3 -c '
           import re
           g = open("android/app/build.gradle").read()
@@ -37,7 +41,10 @@ jobs:
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
           p = "android/app/src/main/AndroidManifest.xml"
           ms = open(p).read()
+          ms = ms.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />")
           ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
+          prov = "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/provider_paths\" /></provider></application>"
+          if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
           open(p, "w").write(ms)
           '
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
@@ -50,11 +57,14 @@ jobs:
           EOF
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
           package com.imstream.mediaplayer;
-          import android.content.Context;
+          import android.content.*;
           import android.graphics.Color;
           import android.media.AudioManager;
+          import android.net.Uri;
+          import android.os.Environment;
           import android.view.*;
           import android.widget.FrameLayout;
+          import androidx.core.content.FileProvider;
           import androidx.core.view.*;
           import androidx.media3.common.*;
           import androidx.media3.datasource.DefaultHttpDataSource;
@@ -63,6 +73,8 @@ jobs:
           import androidx.media3.ui.*;
           import com.getcapacitor.*;
           import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.*;
+          import java.net.*;
           @CapacitorPlugin(name = "NativePlayer")
           public class NativePlayerPlugin extends Plugin {
               private ExoPlayer player; private PlayerView pv;
@@ -91,15 +103,67 @@ jobs:
                   getActivity().runOnUiThread(() -> { if (pv != null) { ViewGroup p = (ViewGroup) pv.getParent(); int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels; ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT; pv.setLayoutParams(lp); } c.resolve(); });
               }
               @PluginMethod public void seekTo(PluginCall c) {
-                  Double d = c.getDouble("positionMs"); if (d == null) d = c.getDouble("position");
-                  long pos = d != null ? d.longValue() : 0L;
-                  getActivity().runOnUiThread(() -> { if (player != null) player.seekTo(pos); c.resolve(); });
+                  Double sec = c.getDouble("seconds"); Double d = c.getDouble("positionMs"); if (d == null) d = c.getDouble("position");
+                  long pos = sec != null ? Math.round(sec * 1000.0) : (d != null ? d.longValue() : 0L);
+                  final long tPos = pos;
+                  getActivity().runOnUiThread(() -> { if (player != null) { long fp = (sec == null && tPos > 0 && tPos < 10000 && player.getDuration() > 60000) ? tPos * 1000L : tPos; player.seekTo(fp); } c.resolve(); });
               }
-              @PluginMethod public void setSpeed(PluginCall c) {
-                  Double s = c.getDouble("speed", 1.0);
-                  getActivity().runOnUiThread(() -> { if (player != null) player.setPlaybackSpeed(s.floatValue()); c.resolve(); });
-              }
+              @PluginMethod public void setSpeed(PluginCall c) { Double s = c.getDouble("speed", 1.0); getActivity().runOnUiThread(() -> { if (player != null) player.setPlaybackSpeed(s.floatValue()); c.resolve(); }); }
               @PluginMethod public void getPosition(PluginCall c) { getActivity().runOnUiThread(() -> { c.resolve(new JSObject().put("positionMs", player != null ? player.getCurrentPosition() : 0L).put("durationMs", player != null && player.getDuration() > 0 ? player.getDuration() : 0L)); }); }
+              @PluginMethod public void getSubtitleTracks(PluginCall c) {
+                  getActivity().runOnUiThread(() -> {
+                      JSArray arr = new JSArray();
+                      if (player != null) {
+                          int idx = 0;
+                          for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                              if (g.getType() == C.TRACK_TYPE_TEXT) {
+                                  for (int i = 0; i < g.length; i++) {
+                                      Format f = g.getTrackFormat(i);
+                                      arr.put(new JSObject().put("index", idx).put("language", f.language != null ? f.language : "und").put("label", f.label != null ? f.label : (f.language != null ? f.language.toUpperCase() : "Track " + (idx + 1))).put("selected", g.isTrackSelected(i)));
+                                      idx++;
+                                  }
+                              }
+                          }
+                      }
+                      c.resolve(new JSObject().put("tracks", arr));
+                  });
+              }
+              @PluginMethod public void setSubtitleTrack(PluginCall c) {
+                  int target = c.getInt("index", -1);
+                  getActivity().runOnUiThread(() -> {
+                      if (player != null) {
+                          TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
+                          if (target < 0) b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
+                          else {
+                              b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false); int idx = 0;
+                              for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                                  if (g.getType() == C.TRACK_TYPE_TEXT) {
+                                      for (int i = 0; i < g.length; i++) { if (idx == target) b.setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), i)); idx++; }
+                                  }
+                              }
+                          }
+                          player.setTrackSelectionParameters(b.build());
+                      }
+                      c.resolve();
+                  });
+              }
+              @PluginMethod public void installUpdate(PluginCall c) {
+                  String u = c.getString("url");
+                  if (u == null || u.isEmpty()) { c.reject("Missing URL"); return; }
+                  new Thread(() -> {
+                      try {
+                          File dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                          if (dir != null && !dir.exists()) dir.mkdirs();
+                          File apk = new File(dir, "iMStream-update.apk"); if (apk.exists()) apk.delete();
+                          HttpURLConnection conn = (HttpURLConnection) new URL(u).openConnection(); conn.setInstanceFollowRedirects(true); conn.connect();
+                          InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(apk);
+                          byte[] buf = new byte[8192]; int len; while ((len = in.read(buf)) > 0) out.write(buf, 0, len); out.close(); in.close();
+                          Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", apk);
+                          Intent it = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                          getActivity().startActivity(it); c.resolve();
+                      } catch (Exception e) { c.reject("Update failed: " + e.getMessage()); }
+                  }).start();
+              }
               @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
               @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.pause(); c.resolve(); }); }
               @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.play(); c.resolve(); }); }
@@ -115,8 +179,17 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk iMStream.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: iMStream-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/iMStream.apk
+      - name: Publish Auto-Update Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: iMStream Latest Build
+          files: android/iMStream.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

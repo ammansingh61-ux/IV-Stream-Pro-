@@ -174,7 +174,7 @@ jobs:
           }
           EOF
           npx cap sync
-          - name: Build Signed Release APK
+      - name: Build Signed Release APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}

@@ -169,10 +169,17 @@ jobs:
                       || (getContext().getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
                       || (Build.MODEL != null && Build.MODEL.startsWith("AFT"));
               }
+              private void setKeepAwake(boolean awake) {
+                  if (getActivity() == null) return;
+                  if (awake) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  if (pv != null) pv.setKeepScreenOn(awake);
+              }
               @PluginMethod public void play(PluginCall c) {
                   String u = c.getString("url"); boolean port = !isTvDevice() && c.getBoolean("isPortrait", true);
                   if (u == null) { c.reject("no url"); return; }
                   getActivity().runOnUiThread(() -> {
+                      setKeepAwake(true);
                       View w = getBridge().getWebView(); w.setBackgroundColor(Color.TRANSPARENT);
                       ViewGroup p = (ViewGroup) w.getParent();
                       int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
@@ -180,7 +187,7 @@ jobs:
                       lastRequestedHeight = h;
                       if (pv == null) { pv = new PlayerView(getContext()); pv.setUseController(false); pv.setBackgroundColor(Color.BLACK); if (pv.getSubtitleView() != null) pv.getSubtitleView().setVisibility(View.VISIBLE); p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP)); }
                       else { ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp); pv.requestLayout(); }
-                      activePlayerView = pv; pv.setVisibility(View.VISIBLE);
+                      activePlayerView = pv; pv.setVisibility(View.VISIBLE); pv.setKeepScreenOn(true);
                       if (player == null) {
                           DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setConnectTimeoutMs(5000).setReadTimeoutMs(8000).setAllowCrossProtocolRedirects(true);
                           DefaultLoadControl lc = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 15000, 250, 500).build();
@@ -337,9 +344,9 @@ jobs:
                       } catch (Exception e) { c.reject("Update failed: " + e.getMessage()); }
                   }).start();
               }
-              @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
-              @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.pause(); c.resolve(); }); }
-              @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = true; if (player != null) player.play(); c.resolve(); }); }
+              @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; setKeepAwake(false); if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
+              @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; setKeepAwake(false); if (player != null) player.pause(); c.resolve(); }); }
+              @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = true; setKeepAwake(true); if (player != null) player.play(); c.resolve(); }); }
               @PluginMethod public void setResizeMode(PluginCall c) { String m = c.getString("mode", "fit"); getActivity().runOnUiThread(() -> { if (pv != null) pv.setResizeMode("fill".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : "stretch".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT); c.resolve(); }); }
               @PluginMethod public void getVolume(PluginCall c) { AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); c.resolve(new JSObject().put("level", Math.round((a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)))); }
               @PluginMethod public void setVolume(PluginCall c) { int l = c.getInt("level", 50); AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round((Math.max(0, Math.min(100, l)) / 100f) * a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0); c.resolve(new JSObject().put("level", l)); }

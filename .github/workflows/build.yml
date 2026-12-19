@@ -43,7 +43,8 @@ jobs:
           ms = open(p).read()
           ms = ms.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n    <uses-feature android:name=\"android.software.leanback\" android:required=\"false\" />\n    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />")
           ms = ms.replace("<application", "<application android:resizeableActivity=\"true\"")
-          ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
+          ms = re.sub(r"android:screenOrientation=\"[^\"]*\"", "", ms)
+          ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:screenOrientation=\"sensorLandscape\" android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
           ms = ms.replace("<category android:name=\"android.intent.category.LAUNCHER\" />", "<category android:name=\"android.intent.category.LAUNCHER\" />\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />")
           prov = "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/provider_paths\" /></provider></application>"
           if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
@@ -52,8 +53,8 @@ jobs:
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
           package com.imstream.mediaplayer;
           import android.app.PictureInPictureParams;
-          import android.app.UiModeManager;
           import android.content.pm.ActivityInfo;
+          import android.content.pm.PackageManager;
           import android.content.res.Configuration;
           import android.os.Build;
           import android.os.Bundle;
@@ -64,10 +65,9 @@ jobs:
               @Override public void onCreate(Bundle s) {
                   registerPlugin(NativePlayerPlugin.class);
                   super.onCreate(s);
-                  UiModeManager um = (UiModeManager) getSystemService(UI_MODE_SERVICE);
-                  if (um != null && um.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
-                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                  }
+                  PackageManager pm = getPackageManager();
+                  boolean isTv = pm.hasSystemFeature("amazon.hardware.fire_tv") || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+                  setRequestedOrientation(isTv ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
               }
               @Override public void onUserLeaveHint() {
                   super.onUserLeaveHint();

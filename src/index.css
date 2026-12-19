@@ -22,6 +22,25 @@
     background-color: #06070a;
   }
 
+  html.tv-device,
+  html.tv-device body,
+  html.tv-device #root,
+  html.tv-device .app-shell,
+  html.tv-device .app-layout-wrapper,
+  html.tv-device main {
+    width: 100% !important;
+    max-width: none !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+
+  html.tv-device .tv-main-column {
+    margin-left: clamp(136px, 19vw, 220px) !important;
+    width: calc(100% - clamp(136px, 19vw, 220px)) !important;
+    max-width: none !important;
+    min-width: 0 !important;
+  }
+
   html {
     font-family: var(--font-sans);
     background-color: #06070a;

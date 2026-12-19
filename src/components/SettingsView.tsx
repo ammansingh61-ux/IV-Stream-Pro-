@@ -86,6 +86,7 @@ interface SettingsViewProps {
   onOpenUpgradeGate: () => void;
   activeEffectiveLayout?: AppInterfaceLayout;
   onExplicitLayoutSelect?: (layout: AppInterfaceLayout) => void;
+  isTvMode?: boolean;
 }
 
 function ToggleRow({
@@ -147,6 +148,7 @@ export function SettingsView({
   onOpenUpgradeGate,
   activeEffectiveLayout,
   onExplicitLayoutSelect,
+  isTvMode = false,
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -421,9 +423,9 @@ export function SettingsView({
 
   return (
     <div
-      className={`w-full max-w-4xl md:max-w-none mx-auto px-4 pt-5 sm:px-6 space-y-6 ${
-        isNative ? 'pb-36' : 'pb-28 md:pb-14'
-      }`}
+      className={`w-full px-4 pt-5 sm:px-6 space-y-6 ${
+        isTvMode ? 'max-w-none' : 'max-w-4xl md:max-w-none mx-auto'
+      } ${isNative ? 'pb-36' : 'pb-28 md:pb-14'}`}
     >
       {/* Top Back Header */}
       <div className="flex items-center justify-between gap-4 border-b border-white/8 pb-4">

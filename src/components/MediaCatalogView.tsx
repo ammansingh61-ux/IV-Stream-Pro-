@@ -47,6 +47,7 @@ interface MediaCatalogViewProps {
   onSyncMovies?: () => void;
   onDismissMovieSyncError?: () => void;
   interfaceLayout?: AppInterfaceLayout;
+  isTvMode?: boolean;
 }
 
 const PAGE_SIZE = 60;
@@ -73,6 +74,7 @@ export function MediaCatalogView({
   onSyncMovies,
   onDismissMovieSyncError,
   interfaceLayout = 'modern_glass',
+  isTvMode = false,
 }: MediaCatalogViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [categorySearch, setCategorySearch] = useState('');
@@ -277,7 +279,7 @@ export function MediaCatalogView({
   };
 
   return (
-    <div className="w-full px-3 pt-4 pb-24 sm:px-6 lg:px-8 md:pb-12">
+    <div className={`w-full max-w-none pt-4 pb-24 md:pb-12 ${isTvMode ? 'px-3 min-[850px]:px-6' : 'px-3 sm:px-6 lg:px-8'}`}>
       {pinToast && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-400/35 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
           {pinToast}
@@ -363,7 +365,11 @@ export function MediaCatalogView({
         {/* Left Column: Vertical Scrollable Category Sidebar */}
         <aside
           aria-label={`${viewTitle} Categories`}
-          className="w-[144px] sm:w-[170px] lg:w-[210px] xl:w-[240px] shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-20"
+          className={`shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-20 ${
+            isTvMode
+              ? 'w-[clamp(112px,17vw,220px)]'
+              : 'w-[144px] sm:w-[170px] lg:w-[210px] xl:w-[240px]'
+          }`}
         >
           <div className="mb-2 flex items-center justify-between px-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -665,7 +671,13 @@ export function MediaCatalogView({
                 </div>
               ) : (
               /* Live Channel List / Cards */
-              <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2.5 sm:gap-3">
+              <div
+                className={
+                  isTvMode
+                    ? 'grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2.5 sm:gap-3'
+                    : 'grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2.5 sm:gap-3'
+                }
+              >
                 {displayedItems.map((item) => {
                   const isFav = favorites.has(item.id);
                   return (
@@ -743,7 +755,13 @@ export function MediaCatalogView({
               )
             ) : (
               /* Poster Grid for Movies & Series */
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 min-[850px]:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4">
+              <div
+                className={
+                  isTvMode
+                    ? 'grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] min-[1000px]:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3 sm:gap-4'
+                    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 min-[850px]:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4'
+                }
+              >
                 {displayedItems.map((item) => {
                   const isFav = favorites.has(item.id);
                   return (

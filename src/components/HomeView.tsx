@@ -43,6 +43,7 @@ interface HomeViewProps {
   onRefreshPlaylist: () => void;
   isRefreshingPlaylist: boolean;
   interfaceLayout?: AppInterfaceLayout;
+  isTvMode?: boolean;
 }
 
 function formatTimestamp(seconds: number): string {
@@ -94,6 +95,7 @@ export function HomeView({
   onRefreshPlaylist,
   isRefreshingPlaylist,
   interfaceLayout = 'modern_glass',
+  isTvMode = false,
 }: HomeViewProps) {
   const [sectionFilter, setSectionFilter] = useState<HomeFilter>('all');
   const [slideIndex, setSlideIndex] = useState(0);
@@ -501,9 +503,16 @@ export function HomeView({
 
   if (interfaceLayout === 'tivimate_grid') {
     return (
-      <div className="w-full px-4 pt-4 pb-24 sm:px-6 lg:px-8 md:pb-12 space-y-6">
+      <div className={`w-full max-w-none pt-4 pb-24 md:pb-12 space-y-6 ${isTvMode ? 'px-3 min-[850px]:px-6' : 'px-4 sm:px-6 lg:px-8'}`}>
         {/* Top TV Grid Quick Actions */}
-        <section aria-label="TV Hub Quick Launch" className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+        <section
+          aria-label="TV Hub Quick Launch"
+          className={
+            isTvMode
+              ? 'grid grid-cols-[repeat(auto-fill,minmax(135px,1fr))] gap-3'
+              : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3'
+          }
+        >
           {(
             [
               {
@@ -557,7 +566,13 @@ export function HomeView({
         {pinnedFavorites.length > 0 && (
           <section className="space-y-2.5">
             <SectionHeading accentWord="Pinned" restText={`Favorites (${pinnedFavorites.length})`} />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div
+              className={
+                isTvMode
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5'
+                  : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5'
+              }
+            >
               {pinnedFavorites.slice(0, 12).map((fav) => (
                 <button
                   key={fav.id}
@@ -628,7 +643,13 @@ export function HomeView({
         {/* Groups Directory */}
         <section aria-label="Playlist Categories" className="space-y-3">
           <SectionHeading accentWord="Channel" restText="Groups" />
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div
+            className={
+              isTvMode
+                ? 'grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2.5'
+                : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5'
+            }
+          >
             {visibleCategories.map((cat) => {
               const targetTab: NavTab =
                 cat.type === 'live'
@@ -826,7 +847,13 @@ export function HomeView({
           </div>
 
           <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0F1219]">
-            <div className="relative aspect-[4/3] sm:aspect-[16/9] lg:aspect-[21/9] w-full">
+            <div
+              className={`relative w-full ${
+                isTvMode
+                  ? 'aspect-[16/9] min-[1100px]:aspect-[21/9]'
+                  : 'aspect-[4/3] sm:aspect-[16/9] lg:aspect-[21/9]'
+              }`}
+            >
               <img
                 src={currentFeatured.backdrop}
                 alt={currentFeatured.title}
@@ -923,7 +950,13 @@ export function HomeView({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div
+              className={
+                isTvMode
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4'
+                  : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+              }
+            >
               {sportsItems.map((item) => (
                 <button
                   key={item.id}
@@ -981,7 +1014,13 @@ export function HomeView({
               </button>
             </div>
           ) : (
-            <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 lg:grid lg:grid-cols-5">
+            <div
+              className={
+                isTvMode
+                  ? 'grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-4'
+                  : 'flex gap-4 overflow-x-auto no-scrollbar pb-2 lg:grid lg:grid-cols-5'
+              }
+            >
               {topChannels.map((entry, idx) => (
                 <button
                   key={entry.mediaId}
@@ -1181,7 +1220,13 @@ export function HomeView({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div
+            className={
+              isTvMode
+                ? 'grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3'
+                : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3'
+            }
+          >
             {visibleCategories.map((cat) => {
               const targetTab: NavTab =
                 cat.type === 'live'

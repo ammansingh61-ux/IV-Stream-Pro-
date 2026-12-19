@@ -15,6 +15,7 @@ import { TrialExpiredGate } from './components/TrialExpiredGate';
 import { TvNavigationRail } from './components/TvNavigationRail';
 import { UpdateAvailableModal } from './components/UpdateAvailableModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
+import { detectIsTVDevice, detectIsTvOrWideScreen } from './utils/device';
 import { useDpadNavigation } from './utils/useDpadNavigation';
 import {
   STARTER_CATEGORIES,
@@ -174,17 +175,6 @@ function writeJsonSafe(key: string, value: unknown): void {
   }
 }
 
-function detectIsTvOrWideScreen(): boolean {
-  if (typeof window === 'undefined') return false;
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-  return (
-    window.innerWidth >= 850 ||
-    ua.includes('AFT') ||
-    ua.includes('BRAVIA') ||
-    ua.includes('Android TV')
-  );
-}
-
 export default function App() {
   const [playlists, setPlaylists] = useState<PlaylistProfile[]>(() => {
     const saved = readJson<PlaylistProfile[]>(STORAGE_KEYS.playlists, []);
@@ -250,15 +240,23 @@ export default function App() {
     };
   }, []);
 
+  const isTV = useMemo(() => detectIsTVDevice(), []);
   const userExplicitMobile =
     layoutExplicit && (settings.interfaceLayout || 'modern_glass') === 'modern_glass';
-  const isAutoTvMode = isTvScreen && !userExplicitMobile;
+  const isAutoTvMode = (isTV || isTvScreen) && !userExplicitMobile;
   const showTvSidebar =
     (settings.interfaceLayout || 'modern_glass') === 'tivimate_grid' || isAutoTvMode;
   const interfaceLayout: AppInterfaceLayout =
-    isTvScreen && !layoutExplicit
+    (isTV || isTvScreen) && !layoutExplicit
       ? 'tivimate_grid'
       : settings.interfaceLayout || 'modern_glass';
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('tv-device', isAutoTvMode);
+    return () => {
+      document.documentElement.classList.remove('tv-device');
+    };
+  }, [isAutoTvMode]);
 
   const [modificationsMap, setModificationsMap] = useState<
     Record<string, PlaylistModification>
@@ -1884,7 +1882,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen w-full app-shell ${
+      className={`min-h-screen w-full max-w-none app-shell ${
         interfaceLayout === 'tivimate_grid' ? 'layout-tivimate' : ''
       } ${isAutoTvMode ? 'tv-widescreen' : ''} ${
         playingState ? 'bg-transparent' : 'bg-[#06070A]'
@@ -1893,7 +1891,11 @@ export default function App() {
       {syncStatus && (
         <div className="fixed top-10 left-4 right-4 z-[9999] pointer-events-auto">
           {syncStatus.error ? (
-            <div className="mx-auto w-full max-w-lg md:max-w-none rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
+            <div
+              className={`w-full rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md ${
+                isAutoTvMode ? 'max-w-none' : 'mx-auto max-w-lg md:max-w-none'
+              }`}
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -1922,7 +1924,11 @@ export default function App() {
               </div>
             </div>
           ) : syncStatus.completed ? (
-            <div className="mx-auto w-full max-w-lg md:max-w-none rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
+            <div
+              className={`w-full rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2 ${
+                isAutoTvMode ? 'max-w-none' : 'mx-auto max-w-lg md:max-w-none'
+              }`}
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -1947,7 +1953,11 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="mx-auto w-full max-w-lg md:max-w-none rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-3 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
+            <div
+              className={`w-full rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-3 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2 ${
+                isAutoTvMode ? 'max-w-none' : 'mx-auto max-w-lg md:max-w-none'
+              }`}
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <Loader2 className="h-4 w-4 animate-spin shrink-0 text-blue-400" />
@@ -1995,7 +2005,7 @@ export default function App() {
         <div
           className={
             showTvSidebar
-              ? 'ml-[220px] w-[calc(100vw-220px)] max-w-none flex-1 min-w-0 flex flex-col min-h-screen'
+              ? 'tv-main-column ml-[clamp(136px,19vw,220px)] w-[calc(100%-clamp(136px,19vw,220px))] max-w-none flex-1 min-w-0 flex flex-col min-h-screen'
               : 'w-full max-w-none min-h-screen flex flex-col'
           }
         >
@@ -2040,6 +2050,7 @@ export default function App() {
                 onOpenUpgradeGate={() => setUpgradeModalOpen(true)}
                 activeEffectiveLayout={interfaceLayout}
                 onExplicitLayoutSelect={() => setLayoutExplicit(true)}
+                isTvMode={showTvSidebar}
               />
             ) : activeTab === 'home' ? (
               <HomeView
@@ -2061,6 +2072,7 @@ export default function App() {
                 onRefreshPlaylist={() => void syncActiveSource(activePlaylist)}
                 isRefreshingPlaylist={isRefreshingPlaylist}
                 interfaceLayout={interfaceLayout}
+                isTvMode={showTvSidebar}
               />
             ) : (
               <MediaCatalogView
@@ -2087,6 +2099,7 @@ export default function App() {
                   setMovieSyncState((prev) => ({ ...prev, error: null }))
                 }
                 interfaceLayout={interfaceLayout}
+                isTvMode={showTvSidebar}
               />
             )}
           </main>

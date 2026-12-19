@@ -31,7 +31,7 @@ jobs:
           npm run build
       - name: Add Android and Native ExoPlayer Bridge
         run: |
-          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"url":"https://github.io","cleartext":true,"errorPath":"index.html"},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json 
+          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"url":"https://github.io","cleartext":true,"errorPath":"index.html"},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android || true
           mkdir -p android/app/src/main/res/xml
@@ -61,6 +61,7 @@ jobs:
           import android.os.Bundle;
           import android.util.Rational;
           import android.view.View;
+          import android.view.ViewGroup;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import androidx.core.view.WindowCompat;
@@ -101,7 +102,15 @@ jobs:
               }
               @Override public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
                   super.onPictureInPictureModeChanged(isInPip, newConfig);
-                  if (getBridge() != null && getBridge().getWebView() != null) getBridge().getWebView().setVisibility(isInPip ? View.GONE : View.VISIBLE);
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().setAlpha(isInPip ? 0f : 1f);
+                      if (NativePlayerPlugin.activePlayerView != null) {
+                          ViewGroup.LayoutParams lp = NativePlayerPlugin.activePlayerView.getLayoutParams();
+                          lp.height = isInPip ? ViewGroup.LayoutParams.MATCH_PARENT : NativePlayerPlugin.lastRequestedHeight;
+                          NativePlayerPlugin.activePlayerView.setLayoutParams(lp);
+                          NativePlayerPlugin.activePlayerView.requestLayout();
+                      }
+                  }
               }
           }
           EOF
@@ -129,6 +138,8 @@ jobs:
           @CapacitorPlugin(name = "NativePlayer")
           public class NativePlayerPlugin extends Plugin {
               public static boolean isPlayingNow = false;
+              public static PlayerView activePlayerView = null;
+              public static int lastRequestedHeight = ViewGroup.LayoutParams.MATCH_PARENT;
               private ExoPlayer player; private PlayerView pv;
               private boolean isTvDevice() { PackageManager pm = getContext().getPackageManager(); return pm.hasSystemFeature("amazon.hardware.fire_tv") || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK); }
               @PluginMethod public void play(PluginCall c) {
@@ -139,12 +150,13 @@ jobs:
                       ViewGroup p = (ViewGroup) w.getParent();
                       int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
                       int h = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
+                      lastRequestedHeight = h;
                       if (pv == null) { pv = new PlayerView(getContext()); pv.setUseController(false); pv.setBackgroundColor(Color.BLACK); if (pv.getSubtitleView() != null) pv.getSubtitleView().setVisibility(View.VISIBLE); p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP)); }
-                      else { ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp); }
-                      pv.setVisibility(View.VISIBLE);
+                      else { ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp); pv.requestLayout(); }
+                      activePlayerView = pv; pv.setVisibility(View.VISIBLE);
                       if (player == null) {
-                          DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setAllowCrossProtocolRedirects(true);
-                          DefaultLoadControl lc = new DefaultLoadControl.Builder().setBufferDurationsMs(1500, 15000, 400, 800).build();
+                          DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setConnectTimeoutMs(5000).setReadTimeoutMs(8000).setAllowCrossProtocolRedirects(true);
+                          DefaultLoadControl lc = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 15000, 250, 500).build();
                           player = new ExoPlayer.Builder(getContext()).setLoadControl(lc).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
                           pv.setPlayer(player);
                       }
@@ -153,7 +165,16 @@ jobs:
               }
               @PluginMethod public void setPortrait(PluginCall c) {
                   boolean port = !isTvDevice() && c.getBoolean("isPortrait", true);
-                  getActivity().runOnUiThread(() -> { if (pv != null) { ViewGroup p = (ViewGroup) pv.getParent(); int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels; ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT; pv.setLayoutParams(lp); } c.resolve(); });
+                  getActivity().runOnUiThread(() -> {
+                      if (pv != null) {
+                          ViewGroup p = (ViewGroup) pv.getParent();
+                          int wid = Math.max(p.getWidth(), getContext().getResources().getDisplayMetrics().widthPixels);
+                          int h = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
+                          lastRequestedHeight = h;
+                          ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.width = ViewGroup.LayoutParams.MATCH_PARENT; lp.height = h; pv.setLayoutParams(lp); pv.requestLayout();
+                      }
+                      c.resolve();
+                  });
               }
               @PluginMethod public void seekTo(PluginCall c) {
                   Double sec = c.getDouble("seconds"); Double d = c.getDouble("positionMs"); if (d == null) d = c.getDouble("position");

@@ -1,9 +1,14 @@
 export function detectIsTVDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
+  const isWide =
+    typeof window !== 'undefined' &&
+    window.innerWidth >= 700 &&
+    window.innerWidth > window.innerHeight;
   return (
-    /AFT|TV|BRAVIA|SmartTV|GoogleTV|Tizen|Web0S|Silk|CrKey|Roku|HbbTV|Viera|NetCast/i.test(ua) ||
-    (!/Mobile/i.test(ua) && /Android/i.test(ua))
+    /AFT|FireTV|TV|BRAVIA|SmartTV|GoogleTV|Tizen|Web0S|Silk|CrKey|Roku|HbbTV|Viera|NetCast/i.test(ua) ||
+    (!/Mobile/i.test(ua) && /Android/i.test(ua)) ||
+    isWide
   );
 }
 
@@ -17,6 +22,6 @@ export function detectIsTvOrWideScreen(): boolean {
   return (
     detectIsTVDevice() ||
     window.innerWidth > window.innerHeight ||
-    window.innerWidth >= 768
+    window.innerWidth >= 700
   );
 }

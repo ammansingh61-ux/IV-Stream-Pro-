@@ -44,7 +44,7 @@ jobs:
           ms = ms.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n    <uses-feature android:name=\"android.software.leanback\" android:required=\"false\" />\n    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />")
           ms = ms.replace("<application", "<application android:resizeableActivity=\"true\"")
           ms = re.sub(r"android:screenOrientation=\"[^\"]*\"", "", ms)
-          ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:screenOrientation=\"sensorLandscape\" android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
+          ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:screenOrientation=\"unspecified\" android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
           ms = ms.replace("<category android:name=\"android.intent.category.LAUNCHER\" />", "<category android:name=\"android.intent.category.LAUNCHER\" />\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />")
           prov = "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/provider_paths\" /></provider></application>"
           if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
@@ -60,6 +60,10 @@ jobs:
           import android.os.Bundle;
           import android.util.Rational;
           import android.view.View;
+          import android.webkit.WebSettings;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
           import com.getcapacitor.BridgeActivity;
           public class MainActivity extends BridgeActivity {
               @Override public void onCreate(Bundle s) {
@@ -67,10 +71,22 @@ jobs:
                   super.onCreate(s);
                   PackageManager pm = getPackageManager();
                   boolean isTv = pm.hasSystemFeature("amazon.hardware.fire_tv") || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
-                  setRequestedOrientation(isTv ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                  if (isTv) {
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                      WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                      WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                      if (ic != null) {
+                          ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                          ic.hide(WindowInsetsCompat.Type.systemBars());
+                      }
+                  } else {
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                  }
                   if (getBridge() != null && getBridge().getWebView() != null) {
-                      getBridge().getWebView().getSettings().setUseWideViewPort(true);
-                      getBridge().getWebView().getSettings().setLoadWithOverviewMode(true);
+                      WebSettings ws = getBridge().getWebView().getSettings();
+                      ws.setUseWideViewPort(false);
+                      ws.setLoadWithOverviewMode(false);
+                      ws.setTextZoom(100);
                   }
               }
               @Override public void onUserLeaveHint() {
@@ -90,6 +106,7 @@ jobs:
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
           package com.imstream.mediaplayer;
           import android.content.*;
+          import android.content.pm.PackageManager;
           import android.graphics.Color;
           import android.media.AudioManager;
           import android.net.Uri;
@@ -110,17 +127,34 @@ jobs:
           @CapacitorPlugin(name = "NativePlayer")
           public class NativePlayerPlugin extends Plugin {
               public static boolean isPlayingNow = false;
-              private ExoPlayer player; private PlayerView pv;
+              private ExoPlayer player;
+              private PlayerView pv;
+
+              private boolean isTvDevice() {
+                  PackageManager pm = getContext().getPackageManager();
+                  return pm.hasSystemFeature("amazon.hardware.fire_tv") || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+              }
               @PluginMethod public void play(PluginCall c) {
-                  String u = c.getString("url"); boolean port = c.getBoolean("isPortrait", true);
+                  String u = c.getString("url");
+                  boolean port = !isTvDevice() && c.getBoolean("isPortrait", true);
                   if (u == null) { c.reject("no url"); return; }
                   getActivity().runOnUiThread(() -> {
-                      View w = getBridge().getWebView(); w.setBackgroundColor(Color.TRANSPARENT);
+                      View w = getBridge().getWebView();
+                      w.setBackgroundColor(Color.TRANSPARENT);
                       ViewGroup p = (ViewGroup) w.getParent();
                       int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
                       int h = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
-                      if (pv == null) { pv = new PlayerView(getContext()); pv.setUseController(false); pv.setBackgroundColor(Color.BLACK); if (pv.getSubtitleView() != null) pv.getSubtitleView().setVisibility(View.VISIBLE); p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP)); }
-                      else { ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp); }
+                      if (pv == null) {
+                          pv = new PlayerView(getContext());
+                          pv.setUseController(false);
+                          pv.setBackgroundColor(Color.BLACK);
+                          if (pv.getSubtitleView() != null) pv.getSubtitleView().setVisibility(View.VISIBLE);
+                          p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP));
+                      } else {
+                          ViewGroup.LayoutParams lp = pv.getLayoutParams();
+                          lp.height = h;
+                          pv.setLayoutParams(lp);
+                      }
                       pv.setVisibility(View.VISIBLE);
                       if (player == null) {
                           DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setAllowCrossProtocolRedirects(true);
@@ -128,21 +162,51 @@ jobs:
                           player = new ExoPlayer.Builder(getContext()).setLoadControl(lc).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
                           pv.setPlayer(player);
                       }
-                      player.setMediaItem(MediaItem.fromUri(u)); player.prepare(); player.setPlayWhenReady(true); isPlayingNow = true; c.resolve();
+                      player.setMediaItem(MediaItem.fromUri(u));
+                      player.prepare();
+                      player.setPlayWhenReady(true);
+                      isPlayingNow = true;
+                      c.resolve();
                   });
               }
               @PluginMethod public void setPortrait(PluginCall c) {
-                  boolean port = c.getBoolean("isPortrait", true);
-                  getActivity().runOnUiThread(() -> { if (pv != null) { ViewGroup p = (ViewGroup) pv.getParent(); int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels; ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT; pv.setLayoutParams(lp); } c.resolve(); });
+                  boolean port = !isTvDevice() && c.getBoolean("isPortrait", true);
+                  getActivity().runOnUiThread(() -> {
+                      if (pv != null) {
+                          ViewGroup p = (ViewGroup) pv.getParent();
+                          int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
+                          ViewGroup.LayoutParams lp = pv.getLayoutParams();
+                          lp.height = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
+                          pv.setLayoutParams(lp);
+                      }
+                      c.resolve();
+                  });
               }
               @PluginMethod public void seekTo(PluginCall c) {
-                  Double sec = c.getDouble("seconds"); Double d = c.getDouble("positionMs"); if (d == null) d = c.getDouble("position");
+                  Double sec = c.getDouble("seconds");
+                  Double d = c.getDouble("positionMs");
+                  if (d == null) d = c.getDouble("position");
                   long pos = sec != null ? Math.round(sec * 1000.0) : (d != null ? d.longValue() : 0L);
                   final long tPos = pos;
-                  getActivity().runOnUiThread(() -> { if (player != null) { long fp = (sec == null && tPos > 0 && tPos < 10000 && player.getDuration() > 60000) ? tPos * 1000L : tPos; player.seekTo(fp); } c.resolve(); });
+                  getActivity().runOnUiThread(() -> {
+                      if (player != null) {
+                          long fp = (sec == null && tPos > 0 && tPos < 10000 && player.getDuration() > 60000) ? tPos * 1000L : tPos;
+                          player.seekTo(fp);
+                      }
+                      c.resolve();
+                  });
               }
-              @PluginMethod public void setSpeed(PluginCall c) { Double s = c.getDouble("speed", 1.0); getActivity().runOnUiThread(() -> { if (player != null) player.setPlaybackSpeed(s.floatValue()); c.resolve(); }); }
-              @PluginMethod public void getPosition(PluginCall c) { getActivity().runOnUiThread(() -> { c.resolve(new JSObject().put("positionMs", player != null ? player.getCurrentPosition() : 0L).put("durationMs", player != null && player.getDuration() > 0 ? player.getDuration() : 0L)); }); }
+              @PluginMethod public void setSpeed(PluginCall c) {
+                  Double s = c.getDouble("speed", 1.0);
+                  getActivity().runOnUiThread(() -> { if (player != null) player.setPlaybackSpeed(s.floatValue()); c.resolve(); });
+              }
+              @PluginMethod public void getPosition(PluginCall c) {
+                  getActivity().runOnUiThread(() -> {
+                      c.resolve(new JSObject()
+                          .put("positionMs", player != null ? player.getCurrentPosition() : 0L)
+                          .put("durationMs", player != null && player.getDuration() > 0 ? player.getDuration() : 0L));
+                  });
+              }
               @PluginMethod public void getVideoTracks(PluginCall c) {
                   getActivity().runOnUiThread(() -> {
                       JSArray arr = new JSArray();
@@ -222,7 +286,6 @@ jobs:
                       c.resolve();
                   });
               }
-
               @PluginMethod public void getSubtitleTracks(PluginCall c) {
                   getActivity().runOnUiThread(() -> {
                       JSArray arr = new JSArray();
@@ -277,13 +340,44 @@ jobs:
                       } catch (Exception e) { c.reject("Update failed: " + e.getMessage()); }
                   }).start();
               }
-              @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
-              @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.pause(); c.resolve(); }); }
-              @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = true; if (player != null) player.play(); c.resolve(); }); }
-              @PluginMethod public void setResizeMode(PluginCall c) { String m = c.getString("mode", "fit"); getActivity().runOnUiThread(() -> { if (pv != null) pv.setResizeMode("fill".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : "stretch".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT); c.resolve(); }); }
-              @PluginMethod public void getVolume(PluginCall c) { AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); c.resolve(new JSObject().put("level", Math.round((a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)))); }
-              @PluginMethod public void setVolume(PluginCall c) { int l = c.getInt("level", 50); AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round((Math.max(0, Math.min(100, l)) / 100f) * a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0); c.resolve(new JSObject().put("level", l)); }
-              @PluginMethod public void setImmersive(PluginCall c) { boolean en = c.getBoolean("enabled", true); getActivity().runOnUiThread(() -> { WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(getActivity().getWindow(), getActivity().getWindow().getDecorView()); if (ic != null) { if (en) { ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); ic.hide(WindowInsetsCompat.Type.systemBars()); } else ic.show(WindowInsetsCompat.Type.systemBars()); } c.resolve(); }); }
+              @PluginMethod public void stop(PluginCall c) {
+                  getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); });
+              }
+              @PluginMethod public void pause(PluginCall c) {
+                  getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.pause(); c.resolve(); });
+              }
+              @PluginMethod public void resume(PluginCall c) {
+                  getActivity().runOnUiThread(() -> { isPlayingNow = true; if (player != null) player.play(); c.resolve(); });
+              }
+              @PluginMethod public void setResizeMode(PluginCall c) {
+                  String m = c.getString("mode", "fit");
+                  getActivity().runOnUiThread(() -> { if (pv != null) pv.setResizeMode("fill".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : "stretch".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT); c.resolve(); });
+              }
+              @PluginMethod public void getVolume(PluginCall c) {
+                  AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                  c.resolve(new JSObject().put("level", Math.round((a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC))));
+              }          
+              @PluginMethod public void setVolume(PluginCall c) {
+                  int l = c.getInt("level", 50);
+                  AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                  a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round((Math.max(0, Math.min(100, l)) / 100f) * a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0);
+                  c.resolve(new JSObject().put("level", l));
+              }
+              @PluginMethod public void setImmersive(PluginCall c) {
+                  boolean en = c.getBoolean("enabled", true);
+                  getActivity().runOnUiThread(() -> {
+                      WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(getActivity().getWindow(), getActivity().getWindow().getDecorView());
+                      if (ic != null) {
+                          if (en) {
+                              ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                              ic.hide(WindowInsetsCompat.Type.systemBars());
+                          } else {
+                              ic.show(WindowInsetsCompat.Type.systemBars());
+                          }
+                      }
+                      c.resolve();
+                  });
+              }
           }
           EOF
           npx cap sync

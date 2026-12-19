@@ -2,7 +2,7 @@ export function detectIsTVDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
   return (
-    /AFT|TV|BRAVIA|SmartTV|GoogleTV|Silk/i.test(ua) ||
+    /AFT|TV|BRAVIA|SmartTV|GoogleTV|Tizen|Web0S|Silk|CrKey|Roku|HbbTV|Viera|NetCast/i.test(ua) ||
     (!/Mobile/i.test(ua) && /Android/i.test(ua))
   );
 }

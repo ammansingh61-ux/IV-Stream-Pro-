@@ -2005,7 +2005,7 @@ export default function App() {
         <div
           className={
             showTvSidebar
-              ? 'tv-main-column ml-[clamp(136px,19vw,220px)] w-[calc(100%-clamp(136px,19vw,220px))] max-w-none flex-1 min-w-0 flex flex-col min-h-screen'
+              ? 'tv-main-column ml-[clamp(136px,19vw,220px)] w-[calc(100%-clamp(136px,19vw,220px))] min-[850px]:ml-[220px] min-[850px]:w-[calc(100%-220px)] max-w-none flex-1 min-w-0 flex flex-col min-h-screen'
               : 'w-full max-w-none min-h-screen flex flex-col'
           }
         >
@@ -2239,7 +2239,9 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4 w-full max-w-md md:max-w-none flex justify-center"
+          className={`fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4 w-full flex justify-center ${
+            isAutoTvMode ? 'max-w-none' : 'max-w-md md:max-w-none'
+          }`}
         >
           <div
             className={`inline-flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-semibold shadow-2xl backdrop-blur-md ${

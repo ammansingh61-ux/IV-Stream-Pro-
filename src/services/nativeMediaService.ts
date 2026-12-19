@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
+import { detectIsTVDevice } from '../utils/device';
 
 type UnknownNativePlugin = Record<string, (...args: unknown[]) => Promise<unknown> | unknown>;
 
@@ -187,12 +188,13 @@ export async function exitNativeOrWebPip(): Promise<void> {
 export async function lockNativeOrientation(
   mode: 'landscape' | 'portrait' | 'unlock'
 ): Promise<void> {
+  const effectiveMode = mode === 'portrait' && detectIsTVDevice() ? 'landscape' : mode;
   if (Capacitor.isNativePlatform()) {
     try {
-      if (mode === 'unlock') {
+      if (effectiveMode === 'unlock') {
         await ScreenOrientation.unlock();
       } else {
-        await ScreenOrientation.lock({ orientation: mode });
+        await ScreenOrientation.lock({ orientation: effectiveMode });
       }
       return;
     } catch {
@@ -205,10 +207,10 @@ export async function lockNativeOrientation(
       lock?: (orientation: string) => Promise<void>;
       unlock?: () => void;
     };
-    if (mode === 'unlock') {
+    if (effectiveMode === 'unlock') {
       scrOrientation?.unlock?.();
     } else if (typeof scrOrientation?.lock === 'function') {
-      await scrOrientation.lock(mode);
+      await scrOrientation.lock(effectiveMode);
     }
   } catch {
     // Web browsers often ignore orientation.lock outside native fullscreen

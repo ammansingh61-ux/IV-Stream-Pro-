@@ -41,7 +41,7 @@ export function TvNavigationRail({
   return (
     <aside
       aria-label="TV Vertical Navigation Rail"
-      className="fixed left-0 top-0 bottom-0 h-screen w-[clamp(136px,19vw,220px)] shrink-0 border-r border-white/10 bg-[#080A10] flex flex-col justify-between z-30 select-none"
+      className="fixed left-0 top-0 bottom-0 h-screen w-[clamp(136px,19vw,220px)] min-[850px]:w-[220px] shrink-0 border-r border-white/10 bg-[#080A10] flex flex-col justify-between z-30 select-none"
     >
       <div className="p-2.5 min-[850px]:p-3.5 space-y-3.5 overflow-y-auto">
         {/* Brand */}

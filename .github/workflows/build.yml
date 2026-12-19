@@ -49,10 +49,27 @@ jobs:
           '
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
           package com.imstream.mediaplayer;
+          import android.app.PictureInPictureParams;
+          import android.content.res.Configuration;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.util.Rational;
+          import android.view.View;
           import com.getcapacitor.BridgeActivity;
           public class MainActivity extends BridgeActivity {
               @Override public void onCreate(Bundle s) { registerPlugin(NativePlayerPlugin.class); super.onCreate(s); }
+              @Override public void onUserLeaveHint() {
+                  super.onUserLeaveHint();
+                  if (NativePlayerPlugin.isPlayingNow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
+                  }
+              }
+              @Override public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
+                  super.onPictureInPictureModeChanged(isInPip, newConfig);
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().setVisibility(isInPip ? View.GONE : View.VISIBLE);
+                  }
+              }
           }
           EOF
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
@@ -77,6 +94,7 @@ jobs:
           import java.net.*;
           @CapacitorPlugin(name = "NativePlayer")
           public class NativePlayerPlugin extends Plugin {
+              public static boolean isPlayingNow = false;
               private ExoPlayer player; private PlayerView pv;
               @PluginMethod public void play(PluginCall c) {
                   String u = c.getString("url"); boolean port = c.getBoolean("isPortrait", true);
@@ -86,7 +104,7 @@ jobs:
                       ViewGroup p = (ViewGroup) w.getParent();
                       int wid = p.getWidth() > 0 ? p.getWidth() : getContext().getResources().getDisplayMetrics().widthPixels;
                       int h = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
-                      if (pv == null) { pv = new PlayerView(getContext()); pv.setUseController(false); pv.setBackgroundColor(Color.BLACK); p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP)); }
+                      if (pv == null) { pv = new PlayerView(getContext()); pv.setUseController(false); pv.setBackgroundColor(Color.BLACK); if (pv.getSubtitleView() != null) pv.getSubtitleView().setVisibility(View.VISIBLE); p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP)); }
                       else { ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp); }
                       pv.setVisibility(View.VISIBLE);
                       if (player == null) {
@@ -95,7 +113,7 @@ jobs:
                           player = new ExoPlayer.Builder(getContext()).setLoadControl(lc).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
                           pv.setPlayer(player);
                       }
-                      player.setMediaItem(MediaItem.fromUri(u)); player.prepare(); player.setPlayWhenReady(true); c.resolve();
+                      player.setMediaItem(MediaItem.fromUri(u)); player.prepare(); player.setPlayWhenReady(true); isPlayingNow = true; c.resolve();
                   });
               }
               @PluginMethod public void setPortrait(PluginCall c) {
@@ -164,9 +182,9 @@ jobs:
                       } catch (Exception e) { c.reject("Update failed: " + e.getMessage()); }
                   }).start();
               }
-              @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
-              @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.pause(); c.resolve(); }); }
-              @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { if (player != null) player.play(); c.resolve(); }); }
+              @PluginMethod public void stop(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.stop(); if (pv != null) pv.setVisibility(View.GONE); c.resolve(); }); }
+              @PluginMethod public void pause(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = false; if (player != null) player.pause(); c.resolve(); }); }
+              @PluginMethod public void resume(PluginCall c) { getActivity().runOnUiThread(() -> { isPlayingNow = true; if (player != null) player.play(); c.resolve(); }); }
               @PluginMethod public void setResizeMode(PluginCall c) { String m = c.getString("mode", "fit"); getActivity().runOnUiThread(() -> { if (pv != null) pv.setResizeMode("fill".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM : "stretch".equals(m) ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT); c.resolve(); }); }
               @PluginMethod public void getVolume(PluginCall c) { AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); c.resolve(new JSObject().put("level", Math.round((a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)))); }
               @PluginMethod public void setVolume(PluginCall c) { int l = c.getInt("level", 50); AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round((Math.max(0, Math.min(100, l)) / 100f) * a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0); c.resolve(new JSObject().put("level", l)); }
@@ -203,4 +221,3 @@ jobs:
           files: android/iMStream.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-

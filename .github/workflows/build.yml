@@ -52,6 +52,8 @@ jobs:
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
           package com.imstream.mediaplayer;
           import android.app.PictureInPictureParams;
+          import android.app.UiModeManager;
+          import android.content.pm.ActivityInfo;
           import android.content.res.Configuration;
           import android.os.Build;
           import android.os.Bundle;
@@ -59,7 +61,14 @@ jobs:
           import android.view.View;
           import com.getcapacitor.BridgeActivity;
           public class MainActivity extends BridgeActivity {
-              @Override public void onCreate(Bundle s) { registerPlugin(NativePlayerPlugin.class); super.onCreate(s); }
+              @Override public void onCreate(Bundle s) {
+                  registerPlugin(NativePlayerPlugin.class);
+                  super.onCreate(s);
+                  UiModeManager um = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+                  if (um != null && um.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                  }
+              }
               @Override public void onUserLeaveHint() {
                   super.onUserLeaveHint();
                   if (NativePlayerPlugin.isPlayingNow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -73,6 +82,8 @@ jobs:
                   }
               }
           }
+          EOF
+
           EOF
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
           package com.imstream.mediaplayer;

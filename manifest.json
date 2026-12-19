@@ -1,0 +1,27 @@
+{
+  "name": "iMStream: IPTV & Media Player",
+  "short_name": "iMStream",
+  "description": "M3U, M3U8, and Xtream Codes IPTV & Media Player with Live TV, EPG, MultiView, VOD Movies, and TV Shows.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D1117",
+  "theme_color": "#0D1117",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

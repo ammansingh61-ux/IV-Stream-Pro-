@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <radialGradient id="nx-bg-glow" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#1E293B" stop-opacity="0.72" />
+      <stop offset="55%" stop-color="#131B29" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#0D1117" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="nx-infinity-grad" x1="184" y1="382" x2="840" y2="642" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="52%" stop-color="#5B9DF9" />
+      <stop offset="100%" stop-color="#818CF8" />
+    </linearGradient>
+    <linearGradient id="nx-play-grad" x1="664" y1="468" x2="748" y2="556" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+  </defs>
+
+  <!-- Matte slate-obsidian rounded background -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="#0D1117" />
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#nx-bg-glow)" />
+  <rect x="6" y="6" width="1012" height="1012" rx="218" ry="218" stroke="#94A3B8" stroke-opacity="0.1" stroke-width="2" />
+
+  <!-- Razor-sharp geometric infinity loop -->
+  <path
+    d="M 326 382 C 254 382 200 439 200 512 C 200 585 254 642 326 642 C 402 642 462 568 512 512 C 562 456 622 382 698 382 C 770 382 824 439 824 512 C 824 585 770 642 698 642 C 622 642 562 568 512 512 C 462 456 402 382 326 382 Z"
+    stroke="url(#nx-infinity-grad)"
+    stroke-width="62"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Crisp rounded play triangle nestled inside the right loop -->
+  <path
+    d="M 672 470 Q 672 460 681 465 L 744 504 Q 752 512 744 520 L 681 559 Q 672 564 672 554 Z"
+    fill="url(#nx-play-grad)"
+  />
+</svg>

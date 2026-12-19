@@ -128,6 +128,86 @@ jobs:
               }
               @PluginMethod public void setSpeed(PluginCall c) { Double s = c.getDouble("speed", 1.0); getActivity().runOnUiThread(() -> { if (player != null) player.setPlaybackSpeed(s.floatValue()); c.resolve(); }); }
               @PluginMethod public void getPosition(PluginCall c) { getActivity().runOnUiThread(() -> { c.resolve(new JSObject().put("positionMs", player != null ? player.getCurrentPosition() : 0L).put("durationMs", player != null && player.getDuration() > 0 ? player.getDuration() : 0L)); }); }
+              @PluginMethod public void getVideoTracks(PluginCall c) {
+                  getActivity().runOnUiThread(() -> {
+                      JSArray arr = new JSArray();
+                      if (player != null) {
+                          int idx = 0;
+                          for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                              if (g.getType() == C.TRACK_TYPE_VIDEO) {
+                                  for (int i = 0; i < g.length; i++) {
+                                      Format f = g.getTrackFormat(i);
+                                      String res = f.height > 0 ? f.height + "p" : "Video " + (idx + 1);
+                                      if (f.bitrate > 0) res += String.format(" (%.1f Mbps)", f.bitrate / 1000000f);
+                                      arr.put(new JSObject().put("index", idx).put("label", res).put("width", f.width).put("height", f.height).put("selected", g.isTrackSelected(i)));
+                                      idx++;
+                                  }
+                              }
+                          }
+                      }
+                      c.resolve(new JSObject().put("tracks", arr));
+                  });
+              }
+              @PluginMethod public void setVideoTrack(PluginCall c) {
+                  int target = c.getInt("index", -1);
+                  getActivity().runOnUiThread(() -> {
+                      if (player != null) {
+                          TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
+                          if (target < 0) b.clearOverridesOfType(C.TRACK_TYPE_VIDEO);
+                          else {
+                              int idx = 0;
+                              for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                                  if (g.getType() == C.TRACK_TYPE_VIDEO) {
+                                      for (int i = 0; i < g.length; i++) { if (idx == target) b.setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), i)); idx++; }
+                                  }
+                              }
+                          }
+                          player.setTrackSelectionParameters(b.build());
+                      }
+                      c.resolve();
+                  });
+              }
+              @PluginMethod public void getAudioTracks(PluginCall c) {
+                  getActivity().runOnUiThread(() -> {
+                      JSArray arr = new JSArray();
+                      if (player != null) {
+                          int idx = 0;
+                          for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                              if (g.getType() == C.TRACK_TYPE_AUDIO) {
+                                  for (int i = 0; i < g.length; i++) {
+                                      Format f = g.getTrackFormat(i);
+                                      String lbl = f.label != null ? f.label : (f.language != null ? f.language.toUpperCase() : "Audio " + (idx + 1));
+                                      if (f.channelCount > 0) lbl += f.channelCount == 6 ? " (5.1)" : f.channelCount == 2 ? " (Stereo)" : "";
+                                      arr.put(new JSObject().put("index", idx).put("language", f.language != null ? f.language : "und").put("label", lbl).put("selected", g.isTrackSelected(i)));
+                                      idx++;
+                                  }
+                              }
+                          }
+                      }
+                      c.resolve(new JSObject().put("tracks", arr));
+                  });
+              }
+              @PluginMethod public void setAudioTrack(PluginCall c) {
+                  int target = c.getInt("index", -1);
+                  getActivity().runOnUiThread(() -> {
+                      if (player != null) {
+                          TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
+                          if (target == -2) b.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true);
+                          else if (target == -1) { b.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false); b.clearOverridesOfType(C.TRACK_TYPE_AUDIO); }
+                          else {
+                              b.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false); int idx = 0;
+                              for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                                  if (g.getType() == C.TRACK_TYPE_AUDIO) {
+                                      for (int i = 0; i < g.length; i++) { if (idx == target) b.setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), i)); idx++; }
+                                  }
+                              }
+                          }
+                          player.setTrackSelectionParameters(b.build());
+                      }
+                      c.resolve();
+                  });
+              }
+
               @PluginMethod public void getSubtitleTracks(PluginCall c) {
                   getActivity().runOnUiThread(() -> {
                       JSArray arr = new JSArray();

@@ -74,7 +74,63 @@ const STORAGE_KEYS = {
   history: 'velastream_history_v1',
   settings: 'ivstream_settings_v1',
   modifications: 'ivstream_modifications_v1',
+  syncStatus: 'imstream_sync_status',
 };
+
+type SyncStep = 'live' | 'movies' | 'series' | 'm3u_url' | 'done';
+
+interface PersistedSyncStatus {
+  inProgress: boolean;
+  sourceId: string;
+  step: SyncStep;
+  updatedAt?: number;
+}
+
+function readPersistedSyncStatus(): PersistedSyncStatus | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.syncStatus);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedSyncStatus>;
+    if (!parsed || typeof parsed.sourceId !== 'string' || !parsed.sourceId) return null;
+    return {
+      inProgress: Boolean(parsed.inProgress),
+      sourceId: parsed.sourceId,
+      step:
+        parsed.step === 'live' ||
+        parsed.step === 'movies' ||
+        parsed.step === 'series' ||
+        parsed.step === 'm3u_url' ||
+        parsed.step === 'done'
+          ? parsed.step
+          : 'live',
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSyncStatus(status: PersistedSyncStatus): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.syncStatus,
+      JSON.stringify({ ...status, updatedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearPersistedSyncStatus(): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.syncStatus,
+      JSON.stringify({ inProgress: false, sourceId: '', step: 'done', updatedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const DEFAULT_SETTINGS: AppSettings = {
   autoUpdateOnLaunch: false,
@@ -234,6 +290,10 @@ export default function App() {
   const [exitToastVisible, setExitToastVisible] = useState(false);
 
   const [checkingForUpdate, setCheckingForUpdate] = useState(false);
+  const [updateStatusBanner, setUpdateStatusBanner] = useState<{
+    message: string;
+    variant: 'success' | 'error';
+  } | null>(null);
   const [updateModalInfo, setUpdateModalInfo] = useState<AppReleaseUpdate | null>(null);
   const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false);
   const [updateInstallError, setUpdateInstallError] = useState<string | null>(null);
@@ -244,6 +304,8 @@ export default function App() {
   const appToastTimerRef = useRef<number | null>(null);
   const hasRunBootUpdateCheckRef = useRef(false);
   const hasRunStartupAutoSyncRef = useRef(false);
+  const playlistsRef = useRef(playlists);
+  playlistsRef.current = playlists;
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus>(() => getLicenseStatus());
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
 
@@ -857,6 +919,7 @@ export default function App() {
     syncAbortRef.current?.abort();
     syncAbortRef.current = null;
     setIsRefreshingPlaylist(false);
+    clearPersistedSyncStatus();
     setSyncStatus(null);
   };
 
@@ -877,6 +940,7 @@ export default function App() {
     setActiveTab('home');
 
     const playlistId = `xtream-${Date.now()}`;
+    writePersistedSyncStatus({ inProgress: true, sourceId: playlistId, step: 'live' });
     setSyncStatus({ stage: 'Connecting portal...', percent: 2 });
 
     void (async () => {
@@ -900,16 +964,30 @@ export default function App() {
         );
         if (controller.signal.aborted) return;
 
+        // Save Live TV batch immediately and record next step for background resume
         await Promise.all([
           savePlaylistSectionBatched(liveProfile.id, 'live', liveItems),
           savePlaylistCategoriesToCache(liveProfile.id, liveProfile.categories),
         ]);
-        setPlaylists((prev) => [liveProfile, ...prev]);
+        const nextProfilesWithLive = [liveProfile, ...playlistsRef.current];
+        writeJsonSafe(
+          STORAGE_KEYS.playlists,
+          nextProfilesWithLive.map((pl) => ({
+            ...pl,
+            categories: pl.id === STARTER_PLAYLIST_ID ? pl.categories : [],
+          }))
+        );
+        try {
+          localStorage.setItem(STORAGE_KEYS.activePlaylistId, liveProfile.id);
+        } catch {}
+        writePersistedSyncStatus({ inProgress: true, sourceId: liveProfile.id, step: 'movies' });
+
+        setPlaylists((prev) => [liveProfile, ...prev.filter((p) => p.id !== liveProfile.id)]);
         setActivePlaylistId(liveProfile.id);
         setItems(liveItems);
         setSelectedCategoryId('all');
 
-        // Step 2 (35% -> 70%): Movies categories & VOD streams (isolated try/catch)
+        // Step 2 (35% -> 70%): Movies categories & VOD streams (saved immediately when finished)
         const moviesStep = await fetchXtreamMoviesStep(
           liveProfile,
           controller.signal,
@@ -942,7 +1020,15 @@ export default function App() {
           },
         };
 
-        await savePlaylistCategoriesToCache(profileAfterMovies.id, catsAfterMovies);
+        await Promise.all([
+          savePlaylistSectionBatched(profileAfterMovies.id, 'movie', moviesStep.movieItems),
+          savePlaylistCategoriesToCache(profileAfterMovies.id, catsAfterMovies),
+        ]);
+        writePersistedSyncStatus({
+          inProgress: true,
+          sourceId: profileAfterMovies.id,
+          step: 'series',
+        });
         if (activePlaylistIdRef.current === profileAfterMovies.id) {
           for (const cid of moviesStep.fetchedCategoryIds) {
             fetchedMovieCatIdsRef.current.add(cid);
@@ -955,7 +1041,7 @@ export default function App() {
           setItems(itemsAfterMovies);
         }
 
-        // Step 3 (70% -> 100%): Series categories & Series streams (isolated try/catch)
+        // Step 3 (70% -> 100%): Series categories & Series streams (saved immediately when finished)
         const seriesStep = await fetchXtreamSeriesStep(
           profileAfterMovies,
           controller.signal,
@@ -990,6 +1076,7 @@ export default function App() {
           savePlaylistSectionBatched(finalProfile.id, 'series', seriesStep.seriesItems),
           savePlaylistCategoriesToCache(finalProfile.id, fullCategories),
         ]);
+        clearPersistedSyncStatus();
         setPlaylists((prev) =>
           prev.map((p) => (p.id === finalProfile.id ? finalProfile : p))
         );
@@ -1004,11 +1091,12 @@ export default function App() {
             error: `Live TV loaded (${liveItems.length}), but Movies failed: ${moviesStep.error}`,
           });
         } else {
-          showPlaylistReadyToast();
+          showPlaylistReadyToast('Playlist updated!');
         }
         void syncPlaylistBackgroundEpg(finalProfile, controller.signal);
       } catch (err) {
         if (controller.signal.aborted) return;
+        clearPersistedSyncStatus();
         const msg = err instanceof Error ? err.message : 'Failed to connect to Xtream server.';
         logDiagnostic('error', 'playlist-sync', 'Xtream connect failed', msg);
         setSyncStatus({
@@ -1027,7 +1115,7 @@ export default function App() {
   const syncActiveSource = useCallback(
     async (
       targetPlaylist: PlaylistProfile = activePlaylist,
-      options?: { silentIfUnsupported?: boolean }
+      options?: { silentIfUnsupported?: boolean; resumeFromStep?: SyncStep }
     ) => {
       if (
         targetPlaylist.sourceType === 'starter' ||
@@ -1039,13 +1127,33 @@ export default function App() {
         return;
       }
 
+      const startStep: SyncStep =
+        targetPlaylist.sourceType === 'm3u_url'
+          ? 'm3u_url'
+          : options?.resumeFromStep === 'movies' || options?.resumeFromStep === 'series'
+            ? options.resumeFromStep
+            : 'live';
+
       clearSyncDoneTimer();
       syncAbortRef.current?.abort();
       const controller = new AbortController();
       syncAbortRef.current = controller;
 
       setIsRefreshingPlaylist(true);
-      setSyncStatus({ stage: 'Syncing playlist...', percent: 4 });
+      writePersistedSyncStatus({
+        inProgress: true,
+        sourceId: targetPlaylist.id,
+        step: startStep,
+      });
+      setSyncStatus({
+        stage:
+          startStep === 'movies'
+            ? 'Resuming Movies sync...'
+            : startStep === 'series'
+              ? 'Resuming TV Shows sync...'
+              : 'Syncing playlist...',
+        percent: startStep === 'movies' ? 36 : startStep === 'series' ? 72 : 4,
+      });
 
       try {
         if (targetPlaylist.sourceType === 'm3u_url' && targetPlaylist.m3uUrl) {
@@ -1067,6 +1175,7 @@ export default function App() {
             counts: parsed.counts,
           };
           await handlePlaylistUpdated(updatedProfile, parsed.items);
+          clearPersistedSyncStatus();
           showPlaylistReadyToast('Playlist updated!');
           void syncPlaylistBackgroundEpg(updatedProfile, controller.signal, true);
           return;
@@ -1078,75 +1187,125 @@ export default function App() {
           targetPlaylist.username &&
           targetPlaylist.password
         ) {
-          const { profile: liveProfile, liveItems } = await connectXtreamLiveFirst(
-            {
-              playlistId: targetPlaylist.id,
-              name: targetPlaylist.name,
-              serverUrl: targetPlaylist.serverUrl,
-              username: targetPlaylist.username,
-              password: targetPlaylist.password,
-              useProxy: Capacitor.isNativePlatform() ? false : targetPlaylist.useProxy,
-            },
-            controller.signal,
-            ({ percent, stage }) => {
-              if (!controller.signal.aborted) {
-                setSyncStatus({ stage: stage || 'Syncing playlist...', percent });
-              }
-            }
-          );
-          if (controller.signal.aborted) return;
+          // Load existing cached items/categories so resuming never wipes already-saved sections
+          const [cachedItems, cachedCategories] =
+            startStep === 'live'
+              ? [[], []]
+              : await Promise.all([
+                  loadPlaylistItemsFromCache(targetPlaylist.id),
+                  loadPlaylistCategoriesFromCache(targetPlaylist.id),
+                ]);
 
-          await Promise.all([
-            savePlaylistSectionBatched(targetPlaylist.id, 'live', liveItems),
-            savePlaylistCategoriesToCache(targetPlaylist.id, liveProfile.categories),
-          ]);
-          setPlaylists((prev) =>
-            prev.map((p) => (p.id === targetPlaylist.id ? liveProfile : p))
-          );
-          if (activePlaylistIdRef.current === targetPlaylist.id) {
-            setItems(liveItems);
+          let liveProfile: PlaylistProfile =
+            startStep === 'live'
+              ? targetPlaylist
+              : {
+                  ...targetPlaylist,
+                  categories:
+                    cachedCategories.length > 0 ? cachedCategories : targetPlaylist.categories,
+                };
+          let liveItems: MediaItem[] = cachedItems.filter((i) => i.type === 'live');
+          let existingMovies: MediaItem[] = cachedItems.filter((i) => i.type === 'movie');
+
+          if (startStep === 'live') {
+            const liveRes = await connectXtreamLiveFirst(
+              {
+                playlistId: targetPlaylist.id,
+                name: targetPlaylist.name,
+                serverUrl: targetPlaylist.serverUrl,
+                username: targetPlaylist.username,
+                password: targetPlaylist.password,
+                useProxy: Capacitor.isNativePlatform() ? false : targetPlaylist.useProxy,
+              },
+              controller.signal,
+              ({ percent, stage }) => {
+                if (!controller.signal.aborted) {
+                  setSyncStatus({ stage: stage || 'Syncing playlist...', percent });
+                }
+              }
+            );
+            if (controller.signal.aborted) return;
+
+            liveProfile = liveRes.profile;
+            liveItems = liveRes.liveItems;
+            existingMovies = [];
+
+            await Promise.all([
+              savePlaylistSectionBatched(targetPlaylist.id, 'live', liveItems),
+              savePlaylistCategoriesToCache(targetPlaylist.id, liveProfile.categories),
+            ]);
+            writePersistedSyncStatus({
+              inProgress: true,
+              sourceId: targetPlaylist.id,
+              step: 'movies',
+            });
+            setPlaylists((prev) =>
+              prev.map((p) => (p.id === targetPlaylist.id ? liveProfile : p))
+            );
+            if (activePlaylistIdRef.current === targetPlaylist.id) {
+              setItems(liveItems);
+            }
           }
-
-          const moviesStep = await fetchXtreamMoviesStep(
-            liveProfile,
-            controller.signal,
-            ({ percent, stage }) => {
-              if (!controller.signal.aborted) {
-                setSyncStatus({ stage: stage || 'Syncing Movies...', percent });
-              }
-            }
-          );
-          if (controller.signal.aborted) return;
 
           const liveCategories = liveProfile.categories.filter((c) => c.type === 'live');
           const seriesFallbackCats = liveProfile.categories.filter((c) => c.type === 'series');
-          const itemsAfterMovies = [...liveItems, ...moviesStep.movieItems];
-          const catsAfterMovies = [
-            ...liveCategories,
-            ...moviesStep.movieCategories,
-            ...seriesFallbackCats,
-          ];
-          const profileAfterMovies: PlaylistProfile = {
-            ...liveProfile,
-            categories: catsAfterMovies,
-            lastSynced: Date.now(),
-            counts: {
-              live: liveItems.length,
-              movie: moviesStep.movieItems.length,
-              series: targetPlaylist.counts.series,
-              sports: itemsAfterMovies.filter((i) => i.isSports).length,
-            },
-          };
+          let movieItems: MediaItem[] = existingMovies;
+          let movieCategories = liveProfile.categories.filter((c) => c.type === 'movie');
+          let moviesError: string | undefined;
+          let profileAfterMovies: PlaylistProfile = liveProfile;
+          let itemsAfterMovies: MediaItem[] = [...liveItems, ...movieItems];
 
-          await savePlaylistCategoriesToCache(targetPlaylist.id, catsAfterMovies);
-          if (activePlaylistIdRef.current === targetPlaylist.id) {
-            fetchedMovieCatIdsRef.current = new Set(moviesStep.fetchedCategoryIds);
-          }
-          setPlaylists((prev) =>
-            prev.map((p) => (p.id === targetPlaylist.id ? profileAfterMovies : p))
-          );
-          if (activePlaylistIdRef.current === targetPlaylist.id) {
-            setItems(itemsAfterMovies);
+          if (startStep === 'live' || startStep === 'movies') {
+            const moviesStep = await fetchXtreamMoviesStep(
+              liveProfile,
+              controller.signal,
+              ({ percent, stage }) => {
+                if (!controller.signal.aborted) {
+                  setSyncStatus({ stage: stage || 'Syncing Movies...', percent });
+                }
+              }
+            );
+            if (controller.signal.aborted) return;
+
+            movieItems = moviesStep.movieItems;
+            movieCategories = moviesStep.movieCategories;
+            moviesError = moviesStep.error;
+            itemsAfterMovies = [...liveItems, ...movieItems];
+            const catsAfterMovies = [
+              ...liveCategories,
+              ...movieCategories,
+              ...seriesFallbackCats,
+            ];
+            profileAfterMovies = {
+              ...liveProfile,
+              categories: catsAfterMovies,
+              lastSynced: Date.now(),
+              counts: {
+                live: liveItems.length,
+                movie: movieItems.length,
+                series: targetPlaylist.counts.series,
+                sports: itemsAfterMovies.filter((i) => i.isSports).length,
+              },
+            };
+
+            await Promise.all([
+              savePlaylistSectionBatched(targetPlaylist.id, 'movie', movieItems),
+              savePlaylistCategoriesToCache(targetPlaylist.id, catsAfterMovies),
+            ]);
+            writePersistedSyncStatus({
+              inProgress: true,
+              sourceId: targetPlaylist.id,
+              step: 'series',
+            });
+            if (activePlaylistIdRef.current === targetPlaylist.id) {
+              fetchedMovieCatIdsRef.current = new Set(moviesStep.fetchedCategoryIds);
+            }
+            setPlaylists((prev) =>
+              prev.map((p) => (p.id === targetPlaylist.id ? profileAfterMovies : p))
+            );
+            if (activePlaylistIdRef.current === targetPlaylist.id) {
+              setItems(itemsAfterMovies);
+            }
           }
 
           const seriesStep = await fetchXtreamSeriesStep(
@@ -1163,7 +1322,7 @@ export default function App() {
           const fullItems = [...itemsAfterMovies, ...seriesStep.seriesItems];
           const fullCategories = [
             ...liveCategories,
-            ...moviesStep.movieCategories,
+            ...movieCategories,
             ...seriesStep.seriesCategories,
           ];
           const finalProfile: PlaylistProfile = {
@@ -1172,7 +1331,7 @@ export default function App() {
             lastSynced: Date.now(),
             counts: {
               live: liveItems.length,
-              movie: moviesStep.movieItems.length,
+              movie: movieItems.length,
               series: seriesStep.seriesItems.length,
               sports: fullItems.filter((i) => i.isSports).length,
             },
@@ -1182,6 +1341,7 @@ export default function App() {
             savePlaylistSectionBatched(targetPlaylist.id, 'series', seriesStep.seriesItems),
             savePlaylistCategoriesToCache(targetPlaylist.id, fullCategories),
           ]);
+          clearPersistedSyncStatus();
           setPlaylists((prev) =>
             prev.map((p) => (p.id === targetPlaylist.id ? finalProfile : p))
           );
@@ -1189,11 +1349,11 @@ export default function App() {
             setItems(fullItems);
           }
 
-          if (moviesStep.error && moviesStep.movieItems.length === 0) {
+          if (moviesError && movieItems.length === 0) {
             setSyncStatus({
               stage: '',
               percent: 0,
-              error: `Live TV updated (${liveItems.length}), but Movies failed: ${moviesStep.error}`,
+              error: `Live TV updated (${liveItems.length}), but Movies failed: ${moviesError}`,
             });
           } else {
             showPlaylistReadyToast('Playlist updated!');
@@ -1220,15 +1380,87 @@ export default function App() {
     [activePlaylist, clearSyncDoneTimer, handlePlaylistUpdated, showAppToast, showPlaylistReadyToast]
   );
 
-  // Auto-Update Playlist on Startup when enabled in Settings -> General
+  // Resume incomplete playlist sync automatically on startup, visibilitychange, or app resume
+  const checkAndResumePendingSync = useCallback(() => {
+    if (syncAbortRef.current !== null) return;
+    const saved = readPersistedSyncStatus();
+    if (!saved || !saved.inProgress || !saved.sourceId || saved.step === 'done') return;
+
+    const target = playlistsRef.current.find((p) => p.id === saved.sourceId);
+    if (!target) {
+      clearPersistedSyncStatus();
+      return;
+    }
+    if (target.sourceType !== 'xtream' && target.sourceType !== 'm3u_url') {
+      clearPersistedSyncStatus();
+      return;
+    }
+    void syncActiveSource(target, {
+      silentIfUnsupported: true,
+      resumeFromStep: saved.step,
+    });
+  }, [syncActiveSource]);
+
+  // Startup check: resume interrupted sync first, otherwise obey autoUpdateOnLaunch
   useEffect(() => {
     if (hasRunStartupAutoSyncRef.current) return;
     hasRunStartupAutoSyncRef.current = true;
+
+    const saved = readPersistedSyncStatus();
+    if (saved && saved.inProgress && saved.sourceId && saved.step !== 'done') {
+      const target = playlistsRef.current.find((p) => p.id === saved.sourceId);
+      if (target && (target.sourceType === 'xtream' || target.sourceType === 'm3u_url')) {
+        void syncActiveSource(target, {
+          silentIfUnsupported: true,
+          resumeFromStep: saved.step,
+        });
+        return;
+      }
+    }
+
     if (!settings.autoUpdateOnLaunch) return;
     if (activePlaylist.sourceType === 'xtream' || activePlaylist.sourceType === 'm3u_url') {
       void syncActiveSource(activePlaylist, { silentIfUnsupported: true });
     }
   }, [activePlaylist, settings.autoUpdateOnLaunch, syncActiveSource]);
+
+  // Listen for visibilitychange / resume / Capacitor appStateChange to continue interrupted syncs
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkAndResumePendingSync();
+      }
+    };
+    const onResume = () => {
+      checkAndResumePendingSync();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('resume', onResume);
+    window.addEventListener('focus', onResume);
+
+    let removeAppStateListener: (() => void) | undefined;
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const sub = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) {
+            checkAndResumePendingSync();
+          }
+        });
+        void sub.then((handle) => {
+          removeAppStateListener = () => void handle.remove();
+        });
+      } catch {
+        // Ignore if unsupported
+      }
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('resume', onResume);
+      window.removeEventListener('focus', onResume);
+      removeAppStateListener?.();
+    };
+  }, [checkAndResumePendingSync]);
 
   const handleStartM3uUrlConnect = (payload: {
     name: string;
@@ -1246,6 +1478,7 @@ export default function App() {
     setActiveTab('home');
 
     const playlistId = `m3u-${Date.now()}`;
+    writePersistedSyncStatus({ inProgress: true, sourceId: playlistId, step: 'm3u_url' });
     setSyncStatus({ stage: 'Downloading M3U playlist...', percent: 5 });
 
     void (async () => {
@@ -1285,14 +1518,16 @@ export default function App() {
           savePlaylistItemsToCache(profile.id, parsed.items),
           savePlaylistCategoriesToCache(profile.id, profile.categories),
         ]);
+        clearPersistedSyncStatus();
         setPlaylists((prev) => [profile, ...prev]);
         setActivePlaylistId(profile.id);
         setItems(parsed.items);
         setSelectedCategoryId('all');
-        showPlaylistReadyToast();
+        showPlaylistReadyToast('Playlist updated!');
         void syncPlaylistBackgroundEpg(profile, controller.signal);
       } catch (err) {
         if (controller.signal.aborted) return;
+        clearPersistedSyncStatus();
         const msg = err instanceof Error ? err.message : 'Failed to load M3U playlist.';
         logDiagnostic('error', 'playlist-sync', 'M3U URL load failed', msg);
         setSyncStatus({
@@ -1439,6 +1674,7 @@ export default function App() {
     async (isManual: boolean) => {
       if (isManual) {
         setCheckingForUpdate(true);
+        setUpdateStatusBanner(null);
       }
       try {
         const result = await checkForAppUpdate(CURRENT_APP_VERSION);
@@ -1446,12 +1682,17 @@ export default function App() {
           setUpdateInstallError(null);
           setIsDownloadingUpdate(false);
           setUpdateModalInfo(result.update);
+          setUpdateStatusBanner(null);
         } else if (isManual) {
-          showAppToast(`iMStream is up to date (v${CURRENT_APP_VERSION})`, 'success');
+          const msg = result.message || 'You are up to date! (Latest build installed)';
+          setUpdateStatusBanner({ message: msg, variant: 'success' });
+          showAppToast(msg, 'success');
         }
       } catch {
         if (isManual) {
-          showAppToast('Unable to check for updates right now.', 'error');
+          const msg = 'Unable to check for updates right now.';
+          setUpdateStatusBanner({ message: msg, variant: 'error' });
+          showAppToast(msg, 'error');
         }
       } finally {
         if (isManual) {
@@ -1743,6 +1984,7 @@ export default function App() {
                 onRegisterBackHandler={handleRegisterSettingsBackHandler}
                 currentAppVersion={CURRENT_APP_VERSION}
                 checkingForUpdate={checkingForUpdate}
+                updateStatusBanner={updateStatusBanner}
                 onCheckForUpdates={() => void handleCheckForUpdates(true)}
                 licenseStatus={licenseStatus}
                 onOpenUpgradeGate={() => setUpgradeModalOpen(true)}

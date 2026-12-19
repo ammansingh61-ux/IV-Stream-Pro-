@@ -1915,6 +1915,43 @@ export function VideoPlayerModal({
     );
   };
 
+  const fetchNativeSubtitleTracks = useCallback(async () => {
+    if (!Capacitor.isNativePlatform() || multiViewOpen) return;
+    if (!NativePlayer || typeof NativePlayer.getSubtitleTracks !== 'function') return;
+    try {
+      const subRes = await NativePlayer.getSubtitleTracks();
+      const rawTracks = Array.isArray(subRes?.tracks) ? subRes.tracks : [];
+      setPlayerSubTracks(
+        rawTracks.map(
+          (
+            t: {
+              index?: number;
+              label?: string;
+              name?: string;
+              language?: string;
+              lang?: string;
+            },
+            i: number
+          ) => {
+            const langCode = t.language || t.lang || '';
+            const label =
+              t.label ||
+              t.name ||
+              (langCode ? formatLangLabel(langCode) : `Subtitle ${i + 1}`);
+            return {
+              id: typeof t.index === 'number' ? t.index : i,
+              name: label,
+              lang: langCode,
+              source: 'native' as const,
+            };
+          }
+        )
+      );
+    } catch {
+      // Ignore native subtitle query errors
+    }
+  }, [multiViewOpen]);
+
   // Open "Select tracks" modal (Settings icon / Audio / CC button)
   const openTracksDialog = (initialTab: TracksTab = 'video') => {
     syncNativeVideoElementTracks();
@@ -1950,6 +1987,10 @@ export function VideoPlayerModal({
     }
 
     setTracksDialogOpen(true);
+
+    if (Capacitor.isNativePlatform() && !multiViewOpen && initialTab === 'text') {
+      void fetchNativeSubtitleTracks();
+    }
 
     if (item.type !== 'live' && !probedBackgroundRef.current) {
       probedBackgroundRef.current = true;
@@ -2095,31 +2136,49 @@ export function VideoPlayerModal({
       setActivePlayerSub(-1);
     } else if (choice === 'auto') {
       if (playerSubTracks.length > 0) {
-        const first = playerSubTracks[0];
-        if (first.source === 'native' && Capacitor.isNativePlatform() && !multiViewOpen) {
+        const englishTrack = playerSubTracks.find((t) => {
+          const lang = (t.lang || '').toLowerCase();
+          const name = (t.name || '').toLowerCase();
+          return (
+            lang === 'en' ||
+            lang === 'eng' ||
+            lang.startsWith('en-') ||
+            lang.includes('english') ||
+            name.includes('english')
+          );
+        });
+        const chosen = englishTrack || playerSubTracks[0];
+        if (chosen.source === 'native' && Capacitor.isNativePlatform() && !multiViewOpen) {
           try {
             if (NativePlayer && typeof NativePlayer.setSubtitleTrack === 'function') {
-              void NativePlayer.setSubtitleTrack({ index: first.id });
+              void NativePlayer.setSubtitleTrack({ index: chosen.id });
             }
           } catch {}
-          setActivePlayerSub(first.id);
-        } else if (first.source === 'shaka' && shakaRef.current && first.rawShakaTrack) {
-          shakaRef.current.selectTextTrack(first.rawShakaTrack);
-          setActivePlayerSub(first.id);
-        } else if (first.source === 'hls' && hlsRef.current) {
-          hlsRef.current.subtitleTrack = first.id;
+          setActivePlayerSub(chosen.id);
+        } else if (chosen.source === 'shaka' && shakaRef.current && chosen.rawShakaTrack) {
+          shakaRef.current.selectTextTrack(chosen.rawShakaTrack);
+          setActivePlayerSub(chosen.id);
+        } else if (chosen.source === 'hls' && hlsRef.current) {
+          hlsRef.current.subtitleTrack = chosen.id;
           hlsRef.current.subtitleDisplay = true;
-          setActivePlayerSub(first.id);
-        } else if (first.source === 'native' && video?.textTracks) {
+          setActivePlayerSub(chosen.id);
+        } else if (chosen.source === 'native' && video?.textTracks) {
           for (let i = 0; i < video.textTracks.length; i++) {
-            video.textTracks[i].mode = i === first.id ? 'showing' : 'disabled';
+            video.textTracks[i].mode = i === chosen.id ? 'showing' : 'disabled';
           }
-          setActivePlayerSub(first.id);
+          setActivePlayerSub(chosen.id);
         }
         setSubCues([]);
         setActiveCustomSubId(null);
       } else if (probeSubTracks.length > 0) {
         await loadEmbeddedSubtitle(probeSubTracks[0]);
+      } else if (Capacitor.isNativePlatform() && !multiViewOpen) {
+        try {
+          if (NativePlayer && typeof NativePlayer.setSubtitleTrack === 'function') {
+            void NativePlayer.setSubtitleTrack({ index: 0 });
+          }
+        } catch {}
+        setActivePlayerSub(0);
       }
     } else if (choice.startsWith('shaka:')) {
       const subId = Number(choice.slice(6));
@@ -2794,21 +2853,7 @@ export function VideoPlayerModal({
             await NativePlayer.seekTo({ positionMs: Math.floor(initialProgressRef.current * 1000) }).catch(() => {});
             lockSeekingWindow(900);
           }
-          if (typeof NativePlayer.getSubtitleTracks === 'function') {
-            try {
-              const subRes = await NativePlayer.getSubtitleTracks();
-              if (!cancelled && Array.isArray(subRes?.tracks)) {
-                setPlayerSubTracks(
-                  subRes.tracks.map((t: { index?: number; label?: string; language?: string }, i: number) => ({
-                    id: typeof t.index === 'number' ? t.index : i,
-                    name: t.label || `Subtitle ${i + 1}`,
-                    lang: t.language || '',
-                    source: 'native' as const,
-                  }))
-                );
-              }
-            } catch {}
-          }
+          void fetchNativeSubtitleTracks();
         });
         clearLoadingState();
         setIsPlaying(true);
@@ -2817,8 +2862,22 @@ export function VideoPlayerModal({
       // Fallback
     }
 
+    // For Movies and Series, re-query ExoPlayer embedded subtitle tracks after 1.5s
+    // so tracks parsed asynchronously after playback starts appear automatically in TXT.
+    let subDelayTimer: number | null = null;
+    if (item.type !== 'live') {
+      subDelayTimer = window.setTimeout(() => {
+        if (!cancelled) {
+          void fetchNativeSubtitleTracks();
+        }
+      }, 1500);
+    }
+
     return () => {
       cancelled = true;
+      if (subDelayTimer !== null) {
+        window.clearTimeout(subDelayTimer);
+      }
       try {
         if (NativePlayer && typeof NativePlayer.stop === 'function') {
           void NativePlayer.stop();
@@ -5230,7 +5289,12 @@ export function VideoPlayerModal({
                     <button
                       key={tab}
                       type="button"
-                      onClick={() => setTracksTab(tab)}
+                      onClick={() => {
+                        setTracksTab(tab);
+                        if (tab === 'text' && Capacitor.isNativePlatform() && !multiViewOpen) {
+                          void fetchNativeSubtitleTracks();
+                        }
+                      }}
                       className={`relative py-3 text-sm font-semibold capitalize transition-colors ${
                         active ? 'text-blue-400' : 'text-slate-300 hover:text-white'
                       }`}
@@ -5411,6 +5475,11 @@ export function VideoPlayerModal({
                     ))}
 
                     <div className="px-6 py-3.5 space-y-3 bg-black/25">
+                      {playerSubTracks.length === 0 && probeSubTracks.length === 0 && (
+                        <p className="text-[11px] text-slate-400">
+                          No built-in subtitle tracks found in this video. Use online search or upload a file below.
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
@@ -5419,7 +5488,11 @@ export function VideoPlayerModal({
                             setSubSearchOpen(true);
                             void runOnlineSubtitleSearch();
                           }}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                            playerSubTracks.length === 0 && probeSubTracks.length === 0
+                              ? 'bg-blue-600 text-white hover:bg-blue-500'
+                              : 'border border-white/15 bg-white/8 text-slate-200 hover:bg-white/15'
+                          }`}
                         >
                           <Search className="h-3.5 w-3.5" />
                           <span>Auto-Search Online Subtitles</span>

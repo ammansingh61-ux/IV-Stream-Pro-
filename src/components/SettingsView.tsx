@@ -80,6 +80,7 @@ interface SettingsViewProps {
   onRegisterBackHandler?: (handler: (() => boolean) | null) => void;
   currentAppVersion: string;
   checkingForUpdate?: boolean;
+  updateStatusBanner?: { message: string; variant: 'success' | 'error' } | null;
   onCheckForUpdates: () => void;
   licenseStatus: LicenseStatus;
   onOpenUpgradeGate: () => void;
@@ -138,6 +139,7 @@ export function SettingsView({
   onRegisterBackHandler,
   currentAppVersion,
   checkingForUpdate = false,
+  updateStatusBanner = null,
   onCheckForUpdates,
   licenseStatus,
   onOpenUpgradeGate,
@@ -630,29 +632,43 @@ export function SettingsView({
             <h2 className="px-1 text-sm font-medium text-slate-400">
               App Updates
             </h2>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-3xl border border-white/8 bg-[#12141B] px-5 py-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">
-                  <Download className="h-5 w-5" />
+            <div className="rounded-3xl border border-white/8 bg-[#12141B] px-5 py-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">
+                    <Download className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-display text-base font-semibold text-white">
+                      iMStream v{currentAppVersion}
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      Check GitHub Releases for newer APK versions and release notes.
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="font-display text-base font-semibold text-white">
-                    iMStream v{currentAppVersion}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    Check GitHub Releases for newer APK versions and release notes.
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  disabled={checkingForUpdate}
+                  onClick={onCheckForUpdates}
+                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#12141B] disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-4 w-4 ${checkingForUpdate ? 'animate-spin' : ''}`} />
+                  <span>{checkingForUpdate ? 'Checking...' : 'Check for Updates'}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={checkingForUpdate}
-                onClick={onCheckForUpdates}
-                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#12141B] disabled:opacity-60"
-              >
-                <RefreshCw className={`h-4 w-4 ${checkingForUpdate ? 'animate-spin' : ''}`} />
-                <span>{checkingForUpdate ? 'Checking...' : 'Check for Updates'}</span>
-              </button>
+              {updateStatusBanner && (
+                <div
+                  role="status"
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                    updateStatusBanner.variant === 'success'
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                  }`}
+                >
+                  {updateStatusBanner.message}
+                </div>
+              )}
             </div>
           </section>
         </div>
@@ -823,24 +839,38 @@ export function SettingsView({
             )}
           </div>
 
-          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="font-display text-base font-semibold text-white">
-                In-App Updater (v{currentAppVersion})
-              </h3>
-              <p className="text-xs text-slate-400">
-                Check for the latest iMStream release and download APK updates directly.
-              </p>
+          <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-base font-semibold text-white">
+                  In-App Updater (v{currentAppVersion})
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Check for the latest iMStream release and download APK updates directly.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkingForUpdate}
+                onClick={onCheckForUpdates}
+                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#12141B] disabled:opacity-60"
+              >
+                <RefreshCw className={`h-4 w-4 ${checkingForUpdate ? 'animate-spin' : ''}`} />
+                <span>{checkingForUpdate ? 'Checking...' : 'Check for Updates'}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={checkingForUpdate}
-              onClick={onCheckForUpdates}
-              className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#12141B] disabled:opacity-60"
-            >
-              <RefreshCw className={`h-4 w-4 ${checkingForUpdate ? 'animate-spin' : ''}`} />
-              <span>{checkingForUpdate ? 'Checking...' : 'Check for Updates'}</span>
-            </button>
+            {updateStatusBanner && (
+              <div
+                role="status"
+                className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                  updateStatusBanner.variant === 'success'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                }`}
+              >
+                {updateStatusBanner.message}
+              </div>
+            )}
           </div>
         </div>
       )}

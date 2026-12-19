@@ -31,7 +31,7 @@ jobs:
           npm run build
       - name: Add Android and Native ExoPlayer Bridge
         run: |
-          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"url":"https://github.io","cleartext":true,"errorPath":"index.html"},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
+          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android || true
           mkdir -p android/app/src/main/res/xml

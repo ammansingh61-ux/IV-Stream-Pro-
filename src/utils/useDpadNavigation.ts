@@ -104,10 +104,10 @@ function findNextFocusable(current: HTMLElement | null, dir: Direction): HTMLEle
 
   // Smooth sidebar <-> main content transitions on TV layout (when no modal is open)
   if (root === document.body) {
-    const sidebar = current.closest('aside');
-    const inMain = current.closest('main, header');
+    const tvRail = current.closest('aside[aria-label="TV Vertical Navigation Rail"]');
+    const inMain = Boolean(current.closest('main, header')) && !tvRail;
 
-    if (dir === 'ArrowRight' && sidebar) {
+    if (dir === 'ArrowRight' && tvRail) {
       const contentCandidates = candidates.filter((el) => Boolean(el.closest('main, header')));
       if (contentCandidates.length > 0) {
         const match = findBestInDirection(current, contentCandidates, dir);
@@ -121,7 +121,9 @@ function findNextFocusable(current: HTMLElement | null, dir: Direction): HTMLEle
       const localMatch = findBestInDirection(current, sameZoneCandidates, dir);
       if (localMatch) return localMatch;
 
-      const sidebarCandidates = candidates.filter((el) => Boolean(el.closest('aside')));
+      const sidebarCandidates = candidates.filter((el) =>
+        Boolean(el.closest('aside[aria-label="TV Vertical Navigation Rail"]'))
+      );
       if (sidebarCandidates.length > 0) {
         const match = findBestInDirection(current, sidebarCandidates, dir);
         if (match) return match;

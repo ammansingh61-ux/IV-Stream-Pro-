@@ -1986,8 +1986,8 @@ export default function App() {
 
       {/* Main app layout wrapper - hidden while Video Player is active so nothing bleeds through */}
       <div
-        className={`app-layout-wrapper w-full max-w-none min-h-screen ${playingState ? 'hidden' : ''} ${
-          showTvSidebar ? 'flex min-h-screen w-full' : ''
+        className={`app-layout-wrapper w-full max-w-none h-screen overflow-hidden ${playingState ? 'hidden' : ''} ${
+          showTvSidebar ? 'flex h-screen w-full' : ''
         }`}
       >
         {showTvSidebar && (
@@ -2005,8 +2005,8 @@ export default function App() {
         <div
           className={
             showTvSidebar
-              ? 'tv-main-column ml-[clamp(136px,19vw,220px)] w-[calc(100%-clamp(136px,19vw,220px))] min-[850px]:ml-[220px] min-[850px]:w-[calc(100%-220px)] max-w-none flex-1 min-w-0 flex flex-col min-h-screen'
-              : 'w-full max-w-none min-h-screen flex flex-col'
+              ? 'tv-main-column ml-[clamp(136px,19vw,220px)] w-[calc(100%-clamp(136px,19vw,220px))] md:ml-[220px] md:w-[calc(100%-220px)] max-w-none flex-1 min-w-0 flex flex-col h-screen overflow-y-auto overflow-x-hidden'
+              : 'w-full max-w-none h-screen overflow-y-auto overflow-x-hidden flex flex-col'
           }
         >
           <HeaderBar

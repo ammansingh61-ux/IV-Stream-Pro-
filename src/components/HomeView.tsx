@@ -503,7 +503,7 @@ export function HomeView({
 
   if (interfaceLayout === 'tivimate_grid') {
     return (
-      <div className={`w-full max-w-none pt-5 pb-24 md:pb-12 space-y-6 ${isTvMode ? 'px-5 min-[850px]:px-8 min-[850px]:pt-6 min-[850px]:pb-10' : 'px-4 sm:px-6 lg:px-8'}`}>
+      <div className={`w-full max-w-none pt-5 pb-24 md:pb-12 space-y-6 ${isTvMode ? 'px-5 md:px-8 md:pt-6 md:pb-10' : 'px-4 sm:px-6 lg:px-8'}`}>
         {/* Top TV Grid Quick Actions */}
         <section
           aria-label="TV Hub Quick Launch"

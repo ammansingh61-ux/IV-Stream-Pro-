@@ -3026,7 +3026,8 @@ export function VideoPlayerModal({
     activeRawUrlRef.current = rawDirectUrl;
     const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
     const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
-    const initPortrait = isTvOrLandscape ? false : isPortraitRef.current;
+    const initPortrait =
+      isTvOrLandscape || screenW > screenH ? false : isPortraitRef.current;
     const boxHeight = initPortrait ? Math.round((screenW * 9) / 16) : screenH;
 
     let cancelled = false;
@@ -3116,7 +3117,8 @@ export function VideoPlayerModal({
     try {
       const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
       const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
-      const targetPortrait = isTvOrLandscape ? false : isPortraitLayout;
+      const targetPortrait =
+        isTvOrLandscape || screenW > screenH ? false : isPortraitLayout;
       const boxHeight = targetPortrait ? Math.round((screenW * 9) / 16) : screenH;
       if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
         void NativePlayer.setPortrait({ isPortrait: targetPortrait });
@@ -4887,6 +4889,7 @@ export function VideoPlayerModal({
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap border-b border-white/10 bg-[#0F131C] px-2.5 py-2">
             <button
               type="button"
+              tabIndex={0}
               onClick={togglePlay}
               aria-label={isPlaying ? 'Pause' : 'Play'}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 active:scale-95"
@@ -4902,6 +4905,7 @@ export function VideoPlayerModal({
               <>
                 <button
                   type="button"
+                  tabIndex={0}
                   onClick={() => seekBy(-10)}
                   aria-label="Rewind 10s"
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
@@ -4910,6 +4914,7 @@ export function VideoPlayerModal({
                 </button>
                 <button
                   type="button"
+                  tabIndex={0}
                   onClick={() => seekBy(10)}
                   aria-label="Forward 10s"
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
@@ -4921,6 +4926,7 @@ export function VideoPlayerModal({
 
             <button
               type="button"
+              tabIndex={0}
               onClick={toggleMute}
               aria-label={isMuted ? 'Unmute' : 'Mute'}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/8 text-slate-200 hover:bg-white/15"
@@ -4934,6 +4940,7 @@ export function VideoPlayerModal({
 
             <button
               type="button"
+              tabIndex={0}
               onClick={cycleAspectMode}
               aria-label="Aspect Ratio"
               className="flex h-10 shrink-0 px-2.5 items-center justify-center gap-1 rounded-xl bg-white/8 text-xs font-semibold text-slate-200 hover:bg-white/15 whitespace-nowrap"
@@ -4944,6 +4951,7 @@ export function VideoPlayerModal({
 
             <button
               type="button"
+              tabIndex={0}
               onClick={togglePiP}
               aria-label="Picture in Picture"
               title="Picture-in-Picture"

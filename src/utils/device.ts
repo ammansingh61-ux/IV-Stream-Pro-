@@ -17,6 +17,6 @@ export function detectIsTvOrWideScreen(): boolean {
   return (
     detectIsTVDevice() ||
     window.innerWidth > window.innerHeight ||
-    window.innerWidth >= 850
+    window.innerWidth >= 768
   );
 }

@@ -80,6 +80,7 @@ export function MediaCatalogView({
   const [categorySearch, setCategorySearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [pinToast, setPinToast] = useState<string | null>(null);
+  const [focusedChannelId, setFocusedChannelId] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -278,8 +279,17 @@ export function MediaCatalogView({
     }
   };
 
+  const activeEpgChannel = useMemo(() => {
+    if (mode !== 'live' && mode !== 'sports') return null;
+    if (focusedChannelId) {
+      const found = displayedItems.find((i) => i.id === focusedChannelId);
+      if (found) return found;
+    }
+    return displayedItems[0] || null;
+  }, [displayedItems, focusedChannelId, mode]);
+
   return (
-    <div className={`w-full max-w-none pt-5 pb-24 md:pb-12 ${isTvMode ? 'px-5 min-[850px]:px-8 min-[850px]:pt-6 min-[850px]:pb-10' : 'px-3 sm:px-6 lg:px-8'}`}>
+    <div className={`w-full max-w-none pt-5 pb-24 md:pb-12 ${isTvMode ? 'px-5 md:px-8 md:pt-6 md:pb-10' : 'px-3 sm:px-6 lg:px-8'}`}>
       {pinToast && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-400/35 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
           {pinToast}
@@ -562,6 +572,7 @@ export function MediaCatalogView({
                   {mode === 'movies' && activePlaylist.sourceType === 'xtream' && onSyncMovies ? (
                     <button
                       type="button"
+                      tabIndex={0}
                       onClick={onSyncMovies}
                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
                     >
@@ -571,6 +582,7 @@ export function MediaCatalogView({
                   ) : effectiveCategoryId !== 'all' ? (
                     <button
                       type="button"
+                      tabIndex={0}
                       onClick={() => onSelectCategoryId('all')}
                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
                     >
@@ -579,6 +591,7 @@ export function MediaCatalogView({
                   ) : (
                     <button
                       type="button"
+                      tabIndex={0}
                       onClick={() => onOpenConnectModal('xtream')}
                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500"
                     >
@@ -590,84 +603,185 @@ export function MediaCatalogView({
               )
             ) : mode === 'live' || mode === 'sports' ? (
               interfaceLayout === 'tivimate_grid' ? (
-                /* Classic Dark Tivimate EPG-Style Channel List */
-                <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#0A0D14] divide-y divide-white/8">
-                  {displayedItems.map((item, idx) => {
-                    const isFav = favorites.has(item.id);
-                    return (
-                      <div
-                        key={item.id}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          triggerFavoritePin(item);
-                        }}
-                        className="group flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors hover:bg-[#151D2E]"
-                      >
+                /* Classic Dark Tivimate Split-Screen Channel List + EPG Preview Panel */
+                <div className={isTvMode ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1.35fr)_minmax(260px,0.65fr)] gap-4 items-start' : ''}>
+                  <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#0A0D14] divide-y divide-white/8">
+                    {displayedItems.map((item, idx) => {
+                      const isFav = favorites.has(item.id);
+                      const isSelected = activeEpgChannel?.id === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            triggerFavoritePin(item);
+                          }}
+                          onMouseEnter={() => setFocusedChannelId(item.id)}
+                          className={`group flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors hover:bg-[#151D2E] ${
+                            isTvMode && isSelected ? 'bg-[#121A2B]' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            tabIndex={0}
+                            onFocus={() => setFocusedChannelId(item.id)}
+                            onPointerDown={() => handleCardPointerDown(item)}
+                            onPointerUp={cancelLongPress}
+                            onPointerLeave={cancelLongPress}
+                            onPointerCancel={cancelLongPress}
+                            onClick={() => handleItemAction(item)}
+                            className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-lg px-1 py-1 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                          >
+                            <span className="font-mono text-xs font-bold text-sky-400 tabular-nums w-8 text-right shrink-0">
+                              {item.channelNumber ?? idx + 1}
+                            </span>
+                            <MediaArtwork
+                              src={item.logo}
+                              alt={item.name}
+                              type={item.type}
+                              className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-lg border border-white/10"
+                              imgClassName="h-full w-full object-contain p-1 bg-[#080B10]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs sm:text-sm font-semibold text-white group-hover:text-sky-300">
+                                {item.name}
+                              </p>
+                              <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
+                                <span className="truncate">{item.categoryName}</span>
+                                {item.tvArchive && (
+                                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                                    Catch-Up
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span className="hidden md:inline-flex items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-300 shrink-0">
+                              LIVE
+                            </span>
+                            <span className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300 group-hover:bg-sky-500 group-hover:text-slate-950 transition-colors">
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={0}
+                            aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                            onClick={() => triggerFavoritePin(item)}
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400 ${
+                              isFav
+                                ? 'text-amber-400 bg-amber-500/15'
+                                : 'text-slate-500 hover:text-amber-300 hover:bg-white/5'
+                            }`}
+                          >
+                            <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={0}
+                            aria-label={`Hide ${item.name}`}
+                            onClick={() => onHideChannel(item.id)}
+                            className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:text-slate-200 hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                          >
+                            <EyeOff className="h-4 w-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {isTvMode && activeEpgChannel && (
+                    <aside
+                      aria-label="Channel EPG Preview"
+                      className="hidden lg:flex sticky top-20 flex-col gap-4 rounded-2xl border border-white/12 bg-[#0B0F18] p-5 shadow-2xl"
+                    >
+                      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-[#06080D] flex items-center justify-center">
+                        <MediaArtwork
+                          src={activeEpgChannel.backdrop || activeEpgChannel.logo}
+                          alt={activeEpgChannel.name}
+                          type={activeEpgChannel.type}
+                          className="h-full w-full"
+                          imgClassName={
+                            activeEpgChannel.backdrop
+                              ? 'h-full w-full object-cover'
+                              : 'h-full w-full object-contain p-6 bg-[#070A10]'
+                          }
+                        />
+                        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/85 to-transparent px-3 py-2.5">
+                          <span className="inline-flex items-center gap-1.5 rounded bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-300">
+                            LIVE
+                          </span>
+                          {activeEpgChannel.channelNumber !== undefined && (
+                            <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
+                              CH {activeEpgChannel.channelNumber}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <h2 className="font-display text-lg font-bold text-white leading-snug">
+                          {activeEpgChannel.name}
+                        </h2>
+                        <p className="text-xs font-medium text-sky-300">
+                          {activeEpgChannel.categoryName}
+                        </p>
+                        {activeEpgChannel.plot ? (
+                          <p className="pt-1 text-xs leading-relaxed text-slate-300">
+                            {activeEpgChannel.plot}
+                          </p>
+                        ) : (
+                          <p className="pt-1 text-xs leading-relaxed text-slate-400">
+                            {activeEpgChannel.tvgId || activeEpgChannel.epgChannelId
+                              ? `Guide ID: ${activeEpgChannel.epgChannelId || activeEpgChannel.tvgId}`
+                              : `Streaming via ${activePlaylist.name}`}
+                          </p>
+                        )}
+                        {activeEpgChannel.tvArchive && (
+                          <p className="text-[11px] text-sky-300/90">
+                            Catch-Up Archive enabled
+                            {activeEpgChannel.tvArchiveDuration
+                              ? ` (${activeEpgChannel.tvArchiveDuration} days)`
+                              : ''}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-1">
                         <button
                           type="button"
                           tabIndex={0}
-                          onPointerDown={() => handleCardPointerDown(item)}
-                          onPointerUp={cancelLongPress}
-                          onPointerLeave={cancelLongPress}
-                          onPointerCancel={cancelLongPress}
-                          onClick={() => handleItemAction(item)}
-                          className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-lg px-1 py-1 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                          onClick={() => handleItemAction(activeEpgChannel)}
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-sky-400 transition-colors"
                         >
-                          <span className="font-mono text-xs font-bold text-sky-400 tabular-nums w-8 text-right shrink-0">
-                            {item.channelNumber ?? idx + 1}
-                          </span>
-                          <MediaArtwork
-                            src={item.logo}
-                            alt={item.name}
-                            type={item.type}
-                            className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-lg border border-white/10"
-                            imgClassName="h-full w-full object-contain p-1 bg-[#080B10]"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs sm:text-sm font-semibold text-white group-hover:text-sky-300">
-                              {item.name}
-                            </p>
-                            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
-                              <span className="truncate">{item.categoryName}</span>
-                              {item.tvArchive && (
-                                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                                  Catch-Up
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <span className="hidden md:inline-flex items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-300 shrink-0">
-                            LIVE
-                          </span>
-                          <span className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300 group-hover:bg-sky-500 group-hover:text-slate-950 transition-colors">
-                            <Play className="h-3.5 w-3.5 fill-current" />
-                          </span>
+                          <Play className="h-4 w-4 fill-current" />
+                          <span>Watch Live</span>
                         </button>
-
                         <button
                           type="button"
-                          aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
-                          onClick={() => triggerFavoritePin(item)}
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400 ${
-                            isFav
-                              ? 'text-amber-400 bg-amber-500/15'
-                              : 'text-slate-500 hover:text-amber-300 hover:bg-white/5'
+                          tabIndex={0}
+                          aria-label={
+                            favorites.has(activeEpgChannel.id)
+                              ? 'Unpin from Favorites'
+                              : 'Pin to Favorites'
+                          }
+                          onClick={() => triggerFavoritePin(activeEpgChannel)}
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/12 transition-colors ${
+                            favorites.has(activeEpgChannel.id)
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                              : 'bg-white/5 text-slate-300 hover:bg-white/10'
                           }`}
                         >
-                          <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
-                        </button>
-
-                        <button
-                          type="button"
-                          aria-label={`Hide ${item.name}`}
-                          onClick={() => onHideChannel(item.id)}
-                          className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:text-slate-200 hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-sky-400"
-                        >
-                          <EyeOff className="h-4 w-4" />
+                          <Star
+                            className={`h-4 w-4 ${
+                              favorites.has(activeEpgChannel.id) ? 'fill-current' : ''
+                            }`}
+                          />
                         </button>
                       </div>
-                    );
-                  })}
+                    </aside>
+                  )}
                 </div>
               ) : (
               /* Live Channel List / Cards */
@@ -759,7 +873,7 @@ export function MediaCatalogView({
                 className={
                   isTvMode
                     ? 'grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] min-[1000px]:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3 sm:gap-4'
-                    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 min-[850px]:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4'
+                    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4'
                 }
               >
                 {displayedItems.map((item) => {
@@ -806,6 +920,7 @@ export function MediaCatalogView({
 
                       <button
                         type="button"
+                        tabIndex={0}
                         aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
                         title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
                         onClick={() => triggerFavoritePin(item)}

@@ -23,17 +23,20 @@ jobs:
         run: |
           npm install --legacy-peer-deps
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets sharp --legacy-peer-deps
-          mkdir -p assets public
-          SRC=$(find . -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
+          rm -rf assets && mkdir -p assets public
+          SRC="icon.png.jpg"
+          if [ ! -f "$SRC" ]; then
+            SRC=$(find . -maxdepth 1 -type f \( -iname "*icon*" -o -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
+          fi
           if [ -n "$SRC" ]; then
-            node -e "const s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=Math.round(z*0.14);await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toFile('assets/icon-only.png');await s('assets/icon-only.png').toFile('assets/icon-foreground.png');await s('assets/icon-only.png').toFile('public/icon.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');})();"
+            node -e "const s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=Math.round(z*0.12);await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toFile('assets/icon-only.png');await s('assets/icon-only.png').toFile('assets/icon-foreground.png');await s('assets/icon-only.png').toFile('public/icon.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');await s({create:{width:2732,height:2732,channels:4,background:'#090606'}}).composite([{input:await s('assets/icon-only.png').resize(640,640).toBuffer(),gravity:'center'}]).png().toFile('assets/splash.png');await s('assets/splash.png').toFile('assets/splash-dark.png');})();"
           fi
           npm run build
       - name: Add Android and Native ExoPlayer Bridge
         run: |
           printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
-          npx capacitor-assets generate --android || true
+          npx capacitor-assets generate --android --iconBackgroundColor '#090606' --iconBackgroundColorDark '#090606' --splashBackgroundColor '#090606' --splashBackgroundColorDark '#090606' || true
           mkdir -p android/app/src/main/res/xml
           printf '<?xml version="1.0" encoding="utf-8"?><paths><external-files-path name="external_files" path="." /><cache-path name="cache" path="." /></paths>' > android/app/src/main/res/xml/provider_paths.xml
           python3 -c '
@@ -100,11 +103,12 @@ jobs:
                       ws.setLoadWithOverviewMode(true);
                       ws.setTextZoom(100);
                       if (isTv) {
+                          ws.setUserAgentString(ws.getUserAgentString() + " FireTV AndroidTV");
                           wv.setInitialScale(0);
                           wv.setWebViewClient(new BridgeWebViewClient(getBridge()) {
                               @Override public void onPageFinished(WebView view, String url) {
                                   super.onPageFinished(view, url);
-                                  String js = "(function(){var st=document.getElementById('tv-force')||document.createElement('style');st.id='tv-force';st.innerHTML='html,body,#root,#root>div,#root>div>div,[class*=\"max-w-md\"],[class*=\"max-w-lg\"],[class*=\"max-w-sm\"],[class*=\"max-w-xl\"]{width:100%!important;max-width:100vw!important;margin-left:0!important;margin-right:0!important;border-radius:0!important;}';document.head.appendChild(st);document.documentElement.classList.add('tv-mode');window.dispatchEvent(new Event('resize'));})();";
+                                  String js = "(function(){document.documentElement.classList.add('tv-device','tv-widescreen');window.dispatchEvent(new Event('resize'));})();";
                                   view.evaluateJavascript(js, null);
                               }
                           });

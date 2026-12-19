@@ -45,7 +45,9 @@ jobs:
           ms = open(p).read()
           ms = ms.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n    <uses-feature android:name=\"android.software.leanback\" android:required=\"false\" />\n    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />")
           ms = re.sub(r"android:screenOrientation=\"[^\"]*\"", "", ms)
-          ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:screenOrientation=\"landscape\" android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
+          ms = ms.replace("<application", "<application android:banner=\"@mipmap/ic_launcher\" android:resizeableActivity=\"true\"")
+          ms = ms.replace("android:name=\".MainActivity\"", "android:name=\".MainActivity\" android:resizeableActivity=\"true\" android:supportsPictureInPicture=\"true\"")
+          ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\"", ms, count=1)
           ms = ms.replace("<category android:name=\"android.intent.category.LAUNCHER\" />", "<category android:name=\"android.intent.category.LAUNCHER\" />\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />")
           prov = "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/provider_paths\" /></provider></application>"
           if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
@@ -60,7 +62,6 @@ jobs:
           import android.os.Build;
           import android.os.Bundle;
           import android.util.Rational;
-          import android.view.View;
           import android.view.ViewGroup;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
@@ -70,26 +71,40 @@ jobs:
           import com.getcapacitor.BridgeActivity;
           import com.getcapacitor.BridgeWebViewClient;
           public class MainActivity extends BridgeActivity {
+              private boolean isTvDevice() {
+                  PackageManager pm = getPackageManager();
+                  return pm.hasSystemFeature("amazon.hardware.fire_tv")
+                      || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                      || (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+                      || (Build.MODEL != null && Build.MODEL.startsWith("AFT"));
+              }
               @Override public void onCreate(Bundle s) {
                   registerPlugin(NativePlayerPlugin.class);
                   super.onCreate(s);
-                  PackageManager pm = getPackageManager();
-                  boolean isTv = pm.hasSystemFeature("amazon.hardware.fire_tv") || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+                  boolean isTv = isTvDevice();
                   if (isTv) {
-                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                       WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
                       WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-                      if (ic != null) { ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); ic.hide(WindowInsetsCompat.Type.systemBars()); }
-                  } else { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); }
+                      if (ic != null) {
+                          ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                          ic.hide(WindowInsetsCompat.Type.systemBars());
+                      }
+                  } else {
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                  }
                   if (getBridge() != null && getBridge().getWebView() != null) {
-                      WebView wv = getBridge().getWebView(); WebSettings ws = wv.getSettings();
-                      ws.setUseWideViewPort(true); ws.setLoadWithOverviewMode(true); ws.setTextZoom(100);
+                      WebView wv = getBridge().getWebView();
+                      WebSettings ws = wv.getSettings();
+                      ws.setUseWideViewPort(true);
+                      ws.setLoadWithOverviewMode(true);
+                      ws.setTextZoom(100);
                       if (isTv) {
-                          wv.setInitialScale(100);
+                          wv.setInitialScale(0);
                           wv.setWebViewClient(new BridgeWebViewClient(getBridge()) {
                               @Override public void onPageFinished(WebView view, String url) {
                                   super.onPageFinished(view, url);
-                                  String js = "var st=document.getElementById('tv-force')||document.createElement('style');st.id='tv-force';st.innerHTML='html,body,#root,#root>div,#root>div>div{width:100vw!important;max-width:100vw!important;min-width:100vw!important;margin:0!important;border-radius:0!important;}';document.head.appendChild(st);document.documentElement.classList.add('tv-mode');";
+                                  String js = "(function(){var st=document.getElementById('tv-force')||document.createElement('style');st.id='tv-force';st.innerHTML='html,body,#root,#root>div,#root>div>div,[class*=\"max-w-md\"],[class*=\"max-w-lg\"],[class*=\"max-w-sm\"],[class*=\"max-w-xl\"]{width:100%!important;max-width:100vw!important;margin-left:0!important;margin-right:0!important;border-radius:0!important;}';document.head.appendChild(st);document.documentElement.classList.add('tv-mode');window.dispatchEvent(new Event('resize'));})();";
                                   view.evaluateJavascript(js, null);
                               }
                           });
@@ -118,9 +133,11 @@ jobs:
           package com.imstream.mediaplayer;
           import android.content.*;
           import android.content.pm.PackageManager;
+          import android.content.res.Configuration;
           import android.graphics.Color;
           import android.media.AudioManager;
           import android.net.Uri;
+          import android.os.Build;
           import android.os.Environment;
           import android.view.*;
           import android.widget.FrameLayout;
@@ -141,7 +158,13 @@ jobs:
               public static PlayerView activePlayerView = null;
               public static int lastRequestedHeight = ViewGroup.LayoutParams.MATCH_PARENT;
               private ExoPlayer player; private PlayerView pv;
-              private boolean isTvDevice() { PackageManager pm = getContext().getPackageManager(); return pm.hasSystemFeature("amazon.hardware.fire_tv") || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK); }
+              private boolean isTvDevice() {
+                  PackageManager pm = getContext().getPackageManager();
+                  return pm.hasSystemFeature("amazon.hardware.fire_tv")
+                      || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                      || (getContext().getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+                      || (Build.MODEL != null && Build.MODEL.startsWith("AFT"));
+              }
               @PluginMethod public void play(PluginCall c) {
                   String u = c.getString("url"); boolean port = !isTvDevice() && c.getBoolean("isPortrait", true);
                   if (u == null) { c.reject("no url"); return; }

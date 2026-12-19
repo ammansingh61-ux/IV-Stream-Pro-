@@ -1,0 +1,22 @@
+name: Generate Release Keystore
+on:
+  workflow_dispatch:
+jobs:
+  keygen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Create Keystore
+        run: |
+          keytool -genkeypair -v -keystore imstream-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias imstream -storepass IMStream2026! -keypass IMStream2026! -dname "CN=iMStream, OU=Media, O=iMStream, L=Brisbane, ST=QLD, C=AU"
+          base64 -w 0 imstream-release.jks > keystore_base64.txt
+      - name: Upload Keystore Backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: imstream-keystore
+          path: |
+            imstream-release.jks
+            keystore_base64.txt

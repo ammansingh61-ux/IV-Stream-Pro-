@@ -178,7 +178,7 @@ function detectIsTvOrWideScreen(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   return (
-    window.innerWidth >= 900 ||
+    window.innerWidth >= 850 ||
     ua.includes('AFT') ||
     ua.includes('BRAVIA') ||
     ua.includes('Android TV')
@@ -1893,7 +1893,7 @@ export default function App() {
       {syncStatus && (
         <div className="fixed top-10 left-4 right-4 z-[9999] pointer-events-auto">
           {syncStatus.error ? (
-            <div className="mx-auto w-full md:max-w-3xl rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
+            <div className="mx-auto w-full max-w-lg md:max-w-none rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -1922,7 +1922,7 @@ export default function App() {
               </div>
             </div>
           ) : syncStatus.completed ? (
-            <div className="mx-auto w-full md:max-w-3xl rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
+            <div className="mx-auto w-full max-w-lg md:max-w-none rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -1947,7 +1947,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="mx-auto w-full md:max-w-3xl rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-3 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
+            <div className="mx-auto w-full max-w-lg md:max-w-none rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-3 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <Loader2 className="h-4 w-4 animate-spin shrink-0 text-blue-400" />
@@ -1976,7 +1976,7 @@ export default function App() {
 
       {/* Main app layout wrapper - hidden while Video Player is active so nothing bleeds through */}
       <div
-        className={`app-layout-wrapper w-full ${playingState ? 'hidden' : ''} ${
+        className={`app-layout-wrapper w-full max-w-none min-h-screen ${playingState ? 'hidden' : ''} ${
           showTvSidebar ? 'flex min-h-screen w-full' : ''
         }`}
       >
@@ -1992,7 +1992,13 @@ export default function App() {
           />
         )}
 
-        <div className={showTvSidebar ? 'flex-1 min-w-0 flex flex-col w-full' : 'w-full'}>
+        <div
+          className={
+            showTvSidebar
+              ? 'ml-[220px] w-[calc(100vw-220px)] max-w-none flex-1 min-w-0 flex flex-col min-h-screen'
+              : 'w-full max-w-none min-h-screen flex flex-col'
+          }
+        >
           <HeaderBar
             activeTab={activeTab}
             onSelectTab={(tab) => handleNavigateTab(tab)}
@@ -2220,7 +2226,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4 w-full max-w-md md:max-w-2xl flex justify-center"
+          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4 w-full max-w-md md:max-w-none flex justify-center"
         >
           <div
             className={`inline-flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-semibold shadow-2xl backdrop-blur-md ${

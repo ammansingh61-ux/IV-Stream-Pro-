@@ -360,10 +360,10 @@ export function MediaCatalogView({
 
       {/* Forced Two-Column Layout: Left Category Sidebar + Right Content Column */}
       <div className="flex flex-row items-start gap-3 sm:gap-5">
-        {/* Left Column: Vertical Scrollable Category Sidebar (260px on md+/desktop, compact sidebar on narrow viewports) */}
+        {/* Left Column: Vertical Scrollable Category Sidebar */}
         <aside
           aria-label={`${viewTitle} Categories`}
-          className="w-[144px] sm:w-[210px] md:w-[260px] shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-28"
+          className="w-[144px] sm:w-[170px] lg:w-[210px] xl:w-[240px] shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-20"
         >
           <div className="mb-2 flex items-center justify-between px-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -390,7 +390,7 @@ export function MediaCatalogView({
               type="button"
               tabIndex={0}
               onClick={() => onSelectCategoryId('all')}
-              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 ${
                 effectiveCategoryId === 'all'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-[#121622] text-slate-300 border border-white/6 hover:bg-[#191E2E]'
@@ -412,7 +412,7 @@ export function MediaCatalogView({
               type="button"
               tabIndex={0}
               onClick={() => onSelectCategoryId('favorites')}
-              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 ${
                 effectiveCategoryId === 'favorites'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-[#121622] text-slate-300 border border-white/6 hover:bg-[#191E2E]'
@@ -441,7 +441,7 @@ export function MediaCatalogView({
                   type="button"
                   tabIndex={0}
                   onClick={() => onSelectCategoryId(cat.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 ${
                     active
                       ? 'bg-blue-600 text-white shadow-sm'
                       : 'bg-[#121622] text-slate-300 border border-white/6 hover:bg-[#191E2E]'
@@ -743,7 +743,7 @@ export function MediaCatalogView({
               )
             ) : (
               /* Poster Grid for Movies & Series */
-              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 min-[850px]:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4">
                 {displayedItems.map((item) => {
                   const isFav = favorites.has(item.id);
                   return (
@@ -763,7 +763,7 @@ export function MediaCatalogView({
                         onPointerLeave={cancelLongPress}
                         onPointerCancel={cancelLongPress}
                         onClick={() => handleItemAction(item)}
-                        className="relative aspect-[3/4] w-full text-left overflow-hidden rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-400"
+                        className="relative aspect-[3/4] w-full text-left overflow-hidden rounded-2xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                       >
                         <MediaArtwork
                           src={item.poster || item.logo || item.backdrop}

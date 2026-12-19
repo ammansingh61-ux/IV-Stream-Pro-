@@ -31,6 +31,7 @@ export type UpdateCheckResult =
 
 interface GitHubReleaseAsset {
   name?: string;
+  updated_at?: string;
   browser_download_url?: string;
 }
 
@@ -39,6 +40,7 @@ interface GitHubReleaseResponse {
   name?: string;
   body?: string;
   html_url?: string;
+  updated_at?: string;
   published_at?: string;
   created_at?: string;
   assets?: GitHubReleaseAsset[];
@@ -86,35 +88,20 @@ async function fetchGitHubReleases(): Promise<GitHubReleaseResponse[]> {
 function getStoredLastReleaseDate(): string | null {
   try {
     const primary = localStorage.getItem(LAST_RELEASE_DATE_STORAGE_KEY);
-    if (primary && primary.trim()) return primary.trim();
-    const legacy = localStorage.getItem(LEGACY_INSTALLED_RELEASE_KEY);
-    if (legacy && legacy.trim()) {
-      localStorage.setItem(LAST_RELEASE_DATE_STORAGE_KEY, legacy.trim());
-      return legacy.trim();
-    }
-    return null;
+    return primary && primary.trim() ? primary.trim() : null;
   } catch {
     return null;
   }
 }
 
-export function saveInstalledReleaseTimestamp(publishedAt: string): void {
-  if (!publishedAt) return;
+export function saveInstalledReleaseTimestamp(versionStamp: string): void {
+  if (!versionStamp) return;
   try {
-    localStorage.setItem(LAST_RELEASE_DATE_STORAGE_KEY, publishedAt);
-    localStorage.setItem(LEGACY_INSTALLED_RELEASE_KEY, publishedAt);
+    localStorage.setItem(LAST_RELEASE_DATE_STORAGE_KEY, versionStamp);
+    localStorage.setItem(LEGACY_INSTALLED_RELEASE_KEY, versionStamp);
   } catch {
     // Ignore storage write failure
   }
-}
-
-function isReleaseStrictlyNewer(publishedAt: string, savedReleaseDate: string): boolean {
-  const latestMs = Date.parse(publishedAt);
-  const savedMs = Date.parse(savedReleaseDate);
-  if (Number.isFinite(latestMs) && Number.isFinite(savedMs)) {
-    return latestMs > savedMs;
-  }
-  return publishedAt.trim() !== savedReleaseDate.trim();
 }
 
 export async function checkForAppUpdate(
@@ -134,11 +121,16 @@ export async function checkForAppUpdate(
   const rawTag =
     typeof latestRelease.tag_name === 'string' ? latestRelease.tag_name.trim() : '';
   const cleanedVersion = stripLeadingV(rawTag) || stripLeadingV(currentAppVersion);
-  const publishedAt = String(
-    latestRelease.published_at || latestRelease.created_at || ''
+  const assets = Array.isArray(latestRelease.assets) ? latestRelease.assets : [];
+
+  const latestVersionStamp = String(
+    assets[0]?.updated_at ||
+      latestRelease.updated_at ||
+      latestRelease.published_at ||
+      ''
   ).trim();
 
-  if (!publishedAt) {
+  if (!latestVersionStamp) {
     return {
       status: 'up-to-date',
       latestVersion: cleanedVersion,
@@ -148,18 +140,9 @@ export async function checkForAppUpdate(
 
   const savedReleaseDate = getStoredLastReleaseDate();
 
-  // First launch: register current installed release date so app reports up to date
-  if (!savedReleaseDate) {
-    saveInstalledReleaseTimestamp(publishedAt);
-    return {
-      status: 'up-to-date',
-      latestVersion: cleanedVersion,
-      message: `You are up to date (v${stripLeadingV(currentAppVersion)})`,
-    };
-  }
-
-  // Matches or older than saved release date
-  if (!isReleaseStrictlyNewer(publishedAt, savedReleaseDate)) {
+  // Only show up-to-date when the stored stamp matches latestVersionStamp exactly.
+  // Never save latestVersionStamp during the check itself — only after clicking Install Update.
+  if (latestVersionStamp === savedReleaseDate) {
     return {
       status: 'up-to-date',
       latestVersion: cleanedVersion,
@@ -167,7 +150,6 @@ export async function checkForAppUpdate(
     };
   }
 
-  const assets = Array.isArray(latestRelease.assets) ? latestRelease.assets : [];
   const exactApk = assets.find(
     (asset) =>
       typeof asset?.name === 'string' &&
@@ -182,7 +164,7 @@ export async function checkForAppUpdate(
       typeof asset?.browser_download_url === 'string' &&
       asset.browser_download_url.length > 0
   );
-  const apkAsset = exactApk || anyApk;
+  const apkAsset = exactApk || anyApk || assets[0];
   const apkDownloadUrl = apkAsset?.browser_download_url || '';
 
   if (!apkDownloadUrl) {
@@ -195,7 +177,7 @@ export async function checkForAppUpdate(
 
   const titleLabel =
     !rawTag || rawTag.toLowerCase() === 'latest'
-      ? `Latest (${publishedAt.slice(0, 10)})`
+      ? `Latest (${latestVersionStamp.slice(0, 10)})`
       : `v${cleanedVersion}`;
 
   return {
@@ -213,17 +195,17 @@ export async function checkForAppUpdate(
         typeof latestRelease.html_url === 'string'
           ? latestRelease.html_url
           : apkDownloadUrl,
-      publishedAt,
+      publishedAt: latestVersionStamp,
     },
   };
 }
 
 export async function triggerAppUpdateInstall(
   apkDownloadUrl: string,
-  publishedAt?: string
+  versionStamp?: string
 ): Promise<void> {
-  if (publishedAt) {
-    saveInstalledReleaseTimestamp(publishedAt);
+  if (versionStamp) {
+    saveInstalledReleaseTimestamp(versionStamp);
   }
 
   if (Capacitor.isNativePlatform()) {

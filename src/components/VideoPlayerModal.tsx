@@ -132,7 +132,7 @@ interface VideoLevelInfo {
   height?: number;
   bitrate?: number;
   label: string;
-  source: 'shaka' | 'hls';
+  source: 'shaka' | 'hls' | 'native';
 }
 
 interface PlayerAudioTrackInfo {
@@ -265,6 +265,16 @@ function formatChannelsLabel(channels?: number): string {
 function formatBitrateMbps(bps?: number | null): string {
   if (!bps || !Number.isFinite(bps) || bps <= 0) return '';
   return `${(bps / 1_000_000).toFixed(2)} Mbps`;
+}
+
+function formatTrackBitrateShort(bps?: number | null): string {
+  if (!bps || !Number.isFinite(bps) || bps <= 0) return '';
+  const mbps = bps >= 10_000 ? bps / 1_000_000 : bps / 1000;
+  if (mbps >= 1) {
+    return `${mbps.toFixed(1).replace(/\.0$/, '')} Mbps`;
+  }
+  const kbps = bps >= 1000 ? Math.round(bps / 1000) : Math.round(bps);
+  return kbps > 0 ? `${kbps} kbps` : '';
 }
 
 function formatTime(seconds: number): string {
@@ -715,6 +725,12 @@ export function VideoPlayerModal({
     setPlaybackRate(1);
     setCopiedUrl(false);
     setVideoDisabled(false);
+    setLevels([]);
+    setActiveLevel(-1);
+    setPlayerAudioTracks([]);
+    setActivePlayerAudio(-1);
+    setPlayerSubTracks([]);
+    setActivePlayerSub(-1);
     setProbeVideoTrack(null);
     setProbeAudioTracks([]);
     setProbeSubTracks([]);
@@ -1915,40 +1931,148 @@ export function VideoPlayerModal({
     );
   };
 
-  const fetchNativeSubtitleTracks = useCallback(async () => {
-    if (!Capacitor.isNativePlatform() || multiViewOpen) return;
-    if (!NativePlayer || typeof NativePlayer.getSubtitleTracks !== 'function') return;
-    try {
-      const subRes = await NativePlayer.getSubtitleTracks();
-      const rawTracks = Array.isArray(subRes?.tracks) ? subRes.tracks : [];
-      setPlayerSubTracks(
-        rawTracks.map(
-          (
-            t: {
-              index?: number;
-              label?: string;
-              name?: string;
-              language?: string;
-              lang?: string;
-            },
-            i: number
-          ) => {
-            const langCode = t.language || t.lang || '';
-            const label =
-              t.label ||
-              t.name ||
-              (langCode ? formatLangLabel(langCode) : `Subtitle ${i + 1}`);
-            return {
-              id: typeof t.index === 'number' ? t.index : i,
-              name: label,
-              lang: langCode,
-              source: 'native' as const,
-            };
-          }
-        )
-      );
-    } catch {
-      // Ignore native subtitle query errors
+  const fetchNativeTracks = useCallback(async () => {
+    if (!Capacitor.isNativePlatform() || multiViewOpen || !NativePlayer) return;
+
+    if (typeof NativePlayer.getVideoTracks === 'function') {
+      try {
+        const videoRes = await NativePlayer.getVideoTracks();
+        const videoTracks = Array.isArray(videoRes?.tracks) ? videoRes.tracks : [];
+        setLevels(
+          videoTracks.map(
+            (
+              t: {
+                index?: number;
+                width?: number;
+                height?: number;
+                bitrate?: number;
+                bitRate?: number;
+                label?: string;
+                name?: string;
+              },
+              i: number
+            ): VideoLevelInfo => {
+              const bitrate = t.bitrate ?? t.bitRate;
+              const bitrateStr = formatTrackBitrateShort(bitrate);
+              const rawLabel = (t.label || t.name || '').trim();
+              let label = '';
+              if (t.height && t.height > 0) {
+                label = bitrateStr ? `${t.height}p (${bitrateStr})` : `${t.height}p`;
+              } else if (rawLabel) {
+                const hasMbps = /mbps|kbps/i.test(rawLabel);
+                label = bitrateStr && !hasMbps ? `${rawLabel} (${bitrateStr})` : rawLabel;
+              } else if (t.width && t.width > 0) {
+                label = bitrateStr ? `${t.width}px (${bitrateStr})` : `${t.width}px`;
+              } else {
+                label = bitrateStr ? `Track ${i + 1} (${bitrateStr})` : `Track ${i + 1}`;
+              }
+              return {
+                id: typeof t.index === 'number' ? t.index : i,
+                width: t.width,
+                height: t.height,
+                bitrate,
+                label,
+                source: 'native',
+              };
+            }
+          )
+        );
+      } catch {
+        // Ignore native video track query errors
+      }
+    }
+
+    if (typeof NativePlayer.getAudioTracks === 'function') {
+      try {
+        const audioRes = await NativePlayer.getAudioTracks();
+        const audioTracks = Array.isArray(audioRes?.tracks) ? audioRes.tracks : [];
+        setPlayerAudioTracks(
+          audioTracks.map(
+            (
+              t: {
+                index?: number;
+                label?: string;
+                name?: string;
+                language?: string;
+                lang?: string;
+                channels?: number;
+                channelCount?: number;
+              },
+              i: number
+            ): PlayerAudioTrackInfo => {
+              const langCode = (t.language || t.lang || '').trim();
+              const isRealLang = langCode.length > 0 && langCode.toLowerCase() !== 'und';
+              const formattedLang = isRealLang ? formatLangLabel(langCode) : '';
+              const rawLabel = (t.label || t.name || '').trim();
+              const chLabel = formatChannelsLabel(t.channels ?? t.channelCount);
+
+              let baseLabel = '';
+              if (
+                rawLabel &&
+                rawLabel.toLowerCase() !== 'und' &&
+                rawLabel.toLowerCase() !== langCode.toLowerCase()
+              ) {
+                baseLabel = rawLabel;
+              } else if (formattedLang) {
+                baseLabel = formattedLang;
+              } else {
+                baseLabel = `Audio ${i + 1}`;
+              }
+
+              if (chLabel && !baseLabel.toLowerCase().includes(chLabel.toLowerCase())) {
+                baseLabel = `${baseLabel} (${chLabel})`;
+              }
+
+              return {
+                id: typeof t.index === 'number' ? t.index : i,
+                name: baseLabel,
+                lang: langCode,
+                source: 'native',
+              };
+            }
+          )
+        );
+      } catch {
+        // Ignore native audio track query errors
+      }
+    }
+
+    if (typeof NativePlayer.getSubtitleTracks === 'function') {
+      try {
+        const subRes = await NativePlayer.getSubtitleTracks();
+        const textTracks = Array.isArray(subRes?.tracks) ? subRes.tracks : [];
+        setPlayerSubTracks(
+          textTracks.map(
+            (
+              t: {
+                index?: number;
+                label?: string;
+                name?: string;
+                language?: string;
+                lang?: string;
+              },
+              i: number
+            ): PlayerSubtitleTrackInfo => {
+              const langCode = (t.language || t.lang || '').trim();
+              const isRealLang = langCode.length > 0 && langCode.toLowerCase() !== 'und';
+              const formattedLang = isRealLang ? formatLangLabel(langCode) : '';
+              const rawLabel = (t.label || t.name || '').trim();
+              const label =
+                rawLabel && rawLabel.toLowerCase() !== 'und' && rawLabel.toLowerCase() !== langCode.toLowerCase()
+                  ? rawLabel
+                  : formattedLang || `Subtitle ${i + 1}`;
+              return {
+                id: typeof t.index === 'number' ? t.index : i,
+                name: label,
+                lang: langCode,
+                source: 'native',
+              };
+            }
+          )
+        );
+      } catch {
+        // Ignore native subtitle query errors
+      }
     }
   }, [multiViewOpen]);
 
@@ -1988,8 +2112,8 @@ export function VideoPlayerModal({
 
     setTracksDialogOpen(true);
 
-    if (Capacitor.isNativePlatform() && !multiViewOpen && initialTab === 'text') {
-      void fetchNativeSubtitleTracks();
+    if (Capacitor.isNativePlatform() && !multiViewOpen) {
+      void fetchNativeTracks();
     }
 
     if (item.type !== 'live' && !probedBackgroundRef.current) {
@@ -2001,7 +2125,7 @@ export function VideoPlayerModal({
   const applyTrackImmediate = async (
     kind: TracksTab,
     choice: string,
-    closeAfter = true
+    closeAfter = false
   ) => {
     const video = videoRef.current as
       | (HTMLVideoElement & {
@@ -2017,8 +2141,25 @@ export function VideoPlayerModal({
         setVideoDisabled(false);
         if (choice === 'auto') {
           setActiveLevel(-1);
+          if (Capacitor.isNativePlatform() && !multiViewOpen) {
+            try {
+              if (NativePlayer && typeof NativePlayer.setVideoTrack === 'function') {
+                void NativePlayer.setVideoTrack({ index: -1 });
+              }
+            } catch {}
+          }
           if (shakaRef.current) shakaRef.current.configure({ abr: { enabled: true } });
           if (hlsRef.current) hlsRef.current.currentLevel = -1;
+        } else if (choice.startsWith('native:')) {
+          const trackIdx = Number(choice.slice(7));
+          setActiveLevel(trackIdx);
+          if (Capacitor.isNativePlatform() && !multiViewOpen) {
+            try {
+              if (NativePlayer && typeof NativePlayer.setVideoTrack === 'function') {
+                void NativePlayer.setVideoTrack({ index: trackIdx });
+              }
+            } catch {}
+          }
         } else if (choice.startsWith('shaka:')) {
           const trackId = Number(choice.slice(6));
           const variant = shakaVariantTracksRef.current.find((v) => v.id === trackId);
@@ -2042,13 +2183,27 @@ export function VideoPlayerModal({
       if (choice === 'none') {
         if (video) video.muted = true;
         setIsMuted(true);
+        if (Capacitor.isNativePlatform() && !multiViewOpen) {
+          try {
+            if (NativePlayer && typeof NativePlayer.setAudioTrack === 'function') {
+              void NativePlayer.setAudioTrack({ index: -2 });
+            }
+          } catch {}
+        }
       } else {
         if (video && video.muted) {
           video.muted = false;
-          setIsMuted(false);
         }
+        setIsMuted(false);
         if (choice === 'auto') {
-          if (
+          setActivePlayerAudio(-1);
+          if (Capacitor.isNativePlatform() && !multiViewOpen) {
+            try {
+              if (NativePlayer && typeof NativePlayer.setAudioTrack === 'function') {
+                void NativePlayer.setAudioTrack({ index: -1 });
+              }
+            } catch {}
+          } else if (
             shakaRef.current &&
             playerAudioTracks.length > 0 &&
             playerAudioTracks[0].rawShakaTrack
@@ -2082,11 +2237,17 @@ export function VideoPlayerModal({
           }
         } else if (choice.startsWith('native:')) {
           const trackIdx = Number(choice.slice(7));
-          if (video?.audioTracks) {
+          setActivePlayerAudio(trackIdx);
+          if (Capacitor.isNativePlatform() && !multiViewOpen) {
+            try {
+              if (NativePlayer && typeof NativePlayer.setAudioTrack === 'function') {
+                void NativePlayer.setAudioTrack({ index: trackIdx });
+              }
+            } catch {}
+          } else if (video?.audioTracks) {
             for (let i = 0; i < video.audioTracks.length; i++) {
               video.audioTracks[i].enabled = i === trackIdx;
             }
-            setActivePlayerAudio(trackIdx);
           }
         } else if (choice.startsWith('probe:')) {
           const audioIdx = Number(choice.slice(6));
@@ -2853,7 +3014,7 @@ export function VideoPlayerModal({
             await NativePlayer.seekTo({ positionMs: Math.floor(initialProgressRef.current * 1000) }).catch(() => {});
             lockSeekingWindow(900);
           }
-          void fetchNativeSubtitleTracks();
+          void fetchNativeTracks();
         });
         clearLoadingState();
         setIsPlaying(true);
@@ -2862,13 +3023,13 @@ export function VideoPlayerModal({
       // Fallback
     }
 
-    // For Movies and Series, re-query ExoPlayer embedded subtitle tracks after 1.5s
-    // so tracks parsed asynchronously after playback starts appear automatically in TXT.
+    // For Movies and Series, re-query ExoPlayer embedded tracks after 1.5s
+    // so tracks parsed asynchronously after playback starts appear automatically.
     let subDelayTimer: number | null = null;
     if (item.type !== 'live') {
       subDelayTimer = window.setTimeout(() => {
         if (!cancelled) {
-          void fetchNativeSubtitleTracks();
+          void fetchNativeTracks();
         }
       }, 1500);
     }
@@ -5291,8 +5452,8 @@ export function VideoPlayerModal({
                       type="button"
                       onClick={() => {
                         setTracksTab(tab);
-                        if (tab === 'text' && Capacitor.isNativePlatform() && !multiViewOpen) {
-                          void fetchNativeSubtitleTracks();
+                        if (Capacitor.isNativePlatform() && !multiViewOpen) {
+                          void fetchNativeTracks();
                         }
                       }}
                       className={`relative py-3 text-sm font-semibold capitalize transition-colors ${
@@ -5311,11 +5472,6 @@ export function VideoPlayerModal({
               <div className="max-h-72 overflow-y-auto divide-y divide-white/8">
                 {tracksTab === 'video' && (
                   <>
-                    <TrackRadioRow
-                      label="None (Audio Only)"
-                      selected={draftVideoChoice === 'none'}
-                      onSelect={() => void applyTrackImmediate('video', 'none')}
-                    />
                     <TrackRadioRow
                       label="Auto"
                       selected={draftVideoChoice === 'auto'}
@@ -5338,6 +5494,11 @@ export function VideoPlayerModal({
                         onSelect={() => void applyTrackImmediate('video', 'auto')}
                       />
                     )}
+                    <TrackRadioRow
+                      label="None (Audio Only)"
+                      selected={draftVideoChoice === 'none'}
+                      onSelect={() => void applyTrackImmediate('video', 'none')}
+                    />
                     <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 bg-black/20">
                       <span className="text-xs text-slate-400">Engine</span>
                       <div className="flex flex-wrap items-center gap-2">
@@ -5389,16 +5550,28 @@ export function VideoPlayerModal({
                       selected={draftAudioChoice === 'auto'}
                       onSelect={() => void applyTrackImmediate('audio', 'auto')}
                     />
-                    {playerAudioTracks.map((tr) => (
-                      <TrackRadioRow
-                        key={`${tr.source}:${tr.id}`}
-                        label={`${tr.name}${tr.lang ? ` (${formatLangLabel(tr.lang)})` : ''}`}
-                        selected={draftAudioChoice === `${tr.source}:${tr.id}`}
-                        onSelect={() =>
-                          void applyTrackImmediate('audio', `${tr.source}:${tr.id}`)
-                        }
-                      />
-                    ))}
+                    {playerAudioTracks.map((tr) => {
+                      const langLabel =
+                        tr.lang && tr.lang.toLowerCase() !== 'und'
+                          ? formatLangLabel(tr.lang)
+                          : '';
+                      const label =
+                        tr.source === 'native' ||
+                        !langLabel ||
+                        tr.name.toLowerCase().includes(langLabel.toLowerCase())
+                          ? tr.name
+                          : `${tr.name} (${langLabel})`;
+                      return (
+                        <TrackRadioRow
+                          key={`${tr.source}:${tr.id}`}
+                          label={label}
+                          selected={draftAudioChoice === `${tr.source}:${tr.id}`}
+                          onSelect={() =>
+                            void applyTrackImmediate('audio', `${tr.source}:${tr.id}`)
+                          }
+                        />
+                      );
+                    })}
                     {playerAudioTracks.length === 0 &&
                       probeAudioTracks.map((tr) => {
                         const lang = formatLangLabel(tr.language);
@@ -5449,16 +5622,28 @@ export function VideoPlayerModal({
                         }
                       />
                     )}
-                    {playerSubTracks.map((sub) => (
-                      <TrackRadioRow
-                        key={`${sub.source}:${sub.id}`}
-                        label={`${sub.name}${sub.lang ? ` (${formatLangLabel(sub.lang)})` : ''}`}
-                        selected={draftTextChoice === `${sub.source}:${sub.id}`}
-                        onSelect={() =>
-                          void applyTrackImmediate('text', `${sub.source}:${sub.id}`)
-                        }
-                      />
-                    ))}
+                    {playerSubTracks.map((sub) => {
+                      const langLabel =
+                        sub.lang && sub.lang.toLowerCase() !== 'und'
+                          ? formatLangLabel(sub.lang)
+                          : '';
+                      const label =
+                        sub.source === 'native' ||
+                        !langLabel ||
+                        sub.name.toLowerCase().includes(langLabel.toLowerCase())
+                          ? sub.name
+                          : `${sub.name} (${langLabel})`;
+                      return (
+                        <TrackRadioRow
+                          key={`${sub.source}:${sub.id}`}
+                          label={label}
+                          selected={draftTextChoice === `${sub.source}:${sub.id}`}
+                          onSelect={() =>
+                            void applyTrackImmediate('text', `${sub.source}:${sub.id}`)
+                          }
+                        />
+                      );
+                    })}
                     {probeSubTracks.map((sub) => (
                       <TrackRadioRow
                         key={sub.streamOrder}

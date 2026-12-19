@@ -41,8 +41,10 @@ jobs:
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
           p = "android/app/src/main/AndroidManifest.xml"
           ms = open(p).read()
-          ms = ms.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />")
+          ms = ms.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n    <uses-feature android:name=\"android.software.leanback\" android:required=\"false\" />\n    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />")
+          ms = ms.replace("<application", "<application android:resizeableActivity=\"true\"")
           ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\" android:supportsPictureInPicture=\"true\"", ms, count=1)
+          ms = ms.replace("<category android:name=\"android.intent.category.LAUNCHER\" />", "<category android:name=\"android.intent.category.LAUNCHER\" />\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />")
           prov = "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/provider_paths\" /></provider></application>"
           if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
           open(p, "w").write(ms)

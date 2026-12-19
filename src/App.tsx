@@ -1723,7 +1723,7 @@ export default function App() {
           setUpdateModalInfo(result.update);
           setUpdateStatusBanner(null);
         } else if (isManual) {
-          const msg = result.message || 'You are up to date! (Latest build installed)';
+          const msg = result.message || 'You are up to date!';
           setUpdateStatusBanner({ message: msg, variant: 'success' });
           showAppToast(msg, 'success');
         }
@@ -1760,7 +1760,7 @@ export default function App() {
     try {
       await triggerAppUpdateInstall(
         updateModalInfo.apkDownloadUrl,
-        updateModalInfo.publishedAt
+        updateModalInfo.remoteBuildId
       );
       if (!Capacitor.isNativePlatform()) {
         window.setTimeout(() => {

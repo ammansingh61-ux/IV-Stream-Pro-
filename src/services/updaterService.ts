@@ -2,11 +2,10 @@ import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
 export const GITHUB_RELEASES_LIST_URL =
   'https://api.github.com/repos/ammansingh61-ux/IV-Stream-Pro-/releases';
-export const LAST_RELEASE_DATE_STORAGE_KEY = 'imstream_last_release_date';
-const LEGACY_INSTALLED_RELEASE_KEY = 'imstream_installed_release';
+export const INSTALLED_BUILD_ID_STORAGE_KEY = 'imstream_installed_build_id';
 const GITHUB_REQUEST_HEADERS = {
   Accept: 'application/vnd.github+json',
-  'User-Agent': 'iMStream-Android-App',
+  'User-Agent': 'iMStream-App',
 };
 
 interface NativePlayerUpdaterPlugin {
@@ -23,6 +22,7 @@ export interface AppReleaseUpdate {
   apkDownloadUrl: string;
   htmlUrl: string;
   publishedAt: string;
+  remoteBuildId: string;
 }
 
 export type UpdateCheckResult =
@@ -32,6 +32,7 @@ export type UpdateCheckResult =
 interface GitHubReleaseAsset {
   name?: string;
   updated_at?: string;
+  size?: number;
   browser_download_url?: string;
 }
 
@@ -85,20 +86,19 @@ async function fetchGitHubReleases(): Promise<GitHubReleaseResponse[]> {
   return Array.isArray(data) ? data : [];
 }
 
-function getStoredLastReleaseDate(): string | null {
+function getStoredInstalledBuildId(): string | null {
   try {
-    const primary = localStorage.getItem(LAST_RELEASE_DATE_STORAGE_KEY);
-    return primary && primary.trim() ? primary.trim() : null;
+    const val = localStorage.getItem(INSTALLED_BUILD_ID_STORAGE_KEY);
+    return val && val.trim() ? val.trim() : null;
   } catch {
     return null;
   }
 }
 
-export function saveInstalledReleaseTimestamp(versionStamp: string): void {
-  if (!versionStamp) return;
+export function saveInstalledBuildId(buildId: string): void {
+  if (!buildId) return;
   try {
-    localStorage.setItem(LAST_RELEASE_DATE_STORAGE_KEY, versionStamp);
-    localStorage.setItem(LEGACY_INSTALLED_RELEASE_KEY, versionStamp);
+    localStorage.setItem(INSTALLED_BUILD_ID_STORAGE_KEY, buildId);
   } catch {
     // Ignore storage write failure
   }
@@ -108,13 +108,14 @@ export async function checkForAppUpdate(
   currentAppVersion: string
 ): Promise<UpdateCheckResult> {
   const releases = await fetchGitHubReleases();
-  const latestRelease = releases.length > 0 ? releases[0] : null;
+  const latestRelease =
+    releases.find((r) => r.tag_name === 'latest') || releases[0] || null;
 
   if (!latestRelease) {
     return {
       status: 'up-to-date',
       latestVersion: stripLeadingV(currentAppVersion),
-      message: 'You are up to date! (Latest build installed)',
+      message: 'You are up to date!',
     };
   }
 
@@ -123,61 +124,46 @@ export async function checkForAppUpdate(
   const cleanedVersion = stripLeadingV(rawTag) || stripLeadingV(currentAppVersion);
   const assets = Array.isArray(latestRelease.assets) ? latestRelease.assets : [];
 
-  const latestVersionStamp = String(
-    assets[0]?.updated_at ||
-      latestRelease.updated_at ||
-      latestRelease.published_at ||
-      ''
-  ).trim();
-
-  if (!latestVersionStamp) {
-    return {
-      status: 'up-to-date',
-      latestVersion: cleanedVersion,
-      message: 'You are up to date! (Latest build installed)',
-    };
-  }
-
-  const savedReleaseDate = getStoredLastReleaseDate();
-
-  // Only show up-to-date when the stored stamp matches latestVersionStamp exactly.
-  // Never save latestVersionStamp during the check itself — only after clicking Install Update.
-  if (latestVersionStamp === savedReleaseDate) {
-    return {
-      status: 'up-to-date',
-      latestVersion: cleanedVersion,
-      message: 'You are up to date! (Latest build installed)',
-    };
-  }
-
-  const exactApk = assets.find(
-    (asset) =>
-      typeof asset?.name === 'string' &&
-      asset.name.toLowerCase() === 'imstream.apk' &&
-      typeof asset?.browser_download_url === 'string' &&
-      asset.browser_download_url.length > 0
+  const apkAsset = assets.find(
+    (a) =>
+      typeof a?.name === 'string' &&
+      a.name.endsWith('.apk') &&
+      typeof a?.browser_download_url === 'string' &&
+      a.browser_download_url.length > 0
   );
-  const anyApk = assets.find(
-    (asset) =>
-      typeof asset?.name === 'string' &&
-      asset.name.toLowerCase().endsWith('.apk') &&
-      typeof asset?.browser_download_url === 'string' &&
-      asset.browser_download_url.length > 0
-  );
-  const apkAsset = exactApk || anyApk || assets[0];
+
   const apkDownloadUrl = apkAsset?.browser_download_url || '';
 
-  if (!apkDownloadUrl) {
+  if (!apkAsset || !apkDownloadUrl) {
     return {
       status: 'up-to-date',
       latestVersion: cleanedVersion,
-      message: 'You are up to date! (Latest build installed)',
+      message: 'You are up to date!',
     };
   }
+
+  const remoteBuildId = `${apkAsset.updated_at}_${apkAsset.size}`;
+  const installedBuildId = getStoredInstalledBuildId();
+
+  // Never overwrite imstream_installed_build_id during startup/check.
+  // Only save it when the user taps "Install Update".
+  if (remoteBuildId === installedBuildId) {
+    return {
+      status: 'up-to-date',
+      latestVersion: cleanedVersion,
+      message: 'You are up to date!',
+    };
+  }
+
+  const publishedAt = String(
+    apkAsset.updated_at || latestRelease.updated_at || latestRelease.published_at || ''
+  ).trim();
 
   const titleLabel =
     !rawTag || rawTag.toLowerCase() === 'latest'
-      ? `Latest (${latestVersionStamp.slice(0, 10)})`
+      ? publishedAt
+        ? `Latest (${publishedAt.slice(0, 10)})`
+        : 'Latest'
       : `v${cleanedVersion}`;
 
   return {
@@ -195,17 +181,18 @@ export async function checkForAppUpdate(
         typeof latestRelease.html_url === 'string'
           ? latestRelease.html_url
           : apkDownloadUrl,
-      publishedAt: latestVersionStamp,
+      publishedAt,
+      remoteBuildId,
     },
   };
 }
 
 export async function triggerAppUpdateInstall(
   apkDownloadUrl: string,
-  versionStamp?: string
+  remoteBuildId?: string
 ): Promise<void> {
-  if (versionStamp) {
-    saveInstalledReleaseTimestamp(versionStamp);
+  if (remoteBuildId) {
+    saveInstalledBuildId(remoteBuildId);
   }
 
   if (Capacitor.isNativePlatform()) {

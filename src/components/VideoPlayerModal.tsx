@@ -501,11 +501,16 @@ export function VideoPlayerModal({
   const aspectBadgeTimerRef = useRef<number | null>(null);
   const gestureHudTimerRef = useRef<number | null>(null);
   const isSeekingRef = useRef(false);
+  const isDraggingScrubberRef = useRef(false);
+  const seekCooldownUntilRef = useRef(0);
   const seekUnlockTimerRef = useRef<number | null>(null);
   const seekCommitTimerRef = useRef<number | null>(null);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
   const isPortraitRef = useRef(false);
+  const portraitCardRef = useRef<HTMLDivElement | null>(null);
+  const portraitTopBarRef = useRef<HTMLDivElement | null>(null);
+  const lastAppliedPortraitRef = useRef<boolean | null>(null);
   const brightnessPillPointerIdRef = useRef<number | null>(null);
   const volumePillPointerIdRef = useRef<number | null>(null);
   const hasPlaybackStartedRef = useRef(false);
@@ -565,6 +570,12 @@ export function VideoPlayerModal({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 720,
   }));
+  const [isLandscapeMedia, setIsLandscapeMedia] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(orientation: landscape)').matches ||
+        window.innerWidth > window.innerHeight
+      : false
+  );
   const [aspectMode, setAspectMode] = useState<AspectMode>(
     settings.defaultAspect === 'fill' ? 'fill' : 'fit'
   );
@@ -1647,13 +1658,19 @@ export function VideoPlayerModal({
   currentTimeRef.current = currentTime;
   durationRef.current = duration;
 
-  const lockSeekingWindow = useCallback((unlockDelayMs = 1000) => {
+  const lockSeekingWindow = useCallback((unlockDelayMs = 500) => {
     isSeekingRef.current = true;
+    seekCooldownUntilRef.current = Math.max(
+      seekCooldownUntilRef.current,
+      Date.now() + unlockDelayMs
+    );
     if (seekUnlockTimerRef.current) {
       window.clearTimeout(seekUnlockTimerRef.current);
     }
     seekUnlockTimerRef.current = window.setTimeout(() => {
-      isSeekingRef.current = false;
+      if (!isDraggingScrubberRef.current) {
+        isSeekingRef.current = false;
+      }
       seekUnlockTimerRef.current = null;
     }, unlockDelayMs);
   }, []);
@@ -1672,17 +1689,19 @@ export function VideoPlayerModal({
               : Infinity;
 
       const clampedTarget = Math.max(0, Math.min(maxDur, targetSeconds));
-      lockSeekingWindow(1500);
+      lockSeekingWindow(500);
 
       if (Capacitor.isNativePlatform() && !multiViewOpen) {
         setCurrentTime(clampedTarget);
         currentTimeRef.current = clampedTarget;
         try {
           if (NativePlayer && typeof NativePlayer.seekTo === 'function') {
-            await NativePlayer.seekTo({ positionMs: Math.floor(clampedTarget * 1000) });
+            await NativePlayer.seekTo({ seconds: clampedTarget });
           }
         } catch {}
-        lockSeekingWindow(950);
+        // Wait 500ms after seekTo finishes before resuming getPosition() polling
+        seekCooldownUntilRef.current = Date.now() + 500;
+        lockSeekingWindow(500);
         return;
       }
 
@@ -1690,7 +1709,7 @@ export function VideoPlayerModal({
         setTranscodeStartSec(Math.floor(clampedTarget));
         setCurrentTime(0);
         currentTimeRef.current = 0;
-        lockSeekingWindow(800);
+        lockSeekingWindow(500);
         return;
       }
 
@@ -1700,7 +1719,7 @@ export function VideoPlayerModal({
       }
       setCurrentTime(clampedTarget);
       currentTimeRef.current = clampedTarget;
-      lockSeekingWindow(600);
+      lockSeekingWindow(500);
     },
     [item.type, lockSeekingWindow, multiViewOpen, streamMode, transcodeDuration]
   );
@@ -1713,10 +1732,17 @@ export function VideoPlayerModal({
         seekCommitTimerRef.current = null;
       }
       if (immediate) {
+        isDraggingScrubberRef.current = false;
+        setCurrentTime(targetSeconds);
+        currentTimeRef.current = targetSeconds;
         void performSeekTo(targetSeconds);
       } else {
         setCurrentTime(targetSeconds);
         currentTimeRef.current = targetSeconds;
+        // While user is actively dragging the slider, pause polling and wait for release
+        if (isDraggingScrubberRef.current) {
+          return;
+        }
         seekCommitTimerRef.current = window.setTimeout(() => {
           seekCommitTimerRef.current = null;
           void performSeekTo(targetSeconds);
@@ -2657,23 +2683,78 @@ export function VideoPlayerModal({
     };
   }, [revealHud]);
 
-  // Responsive Portrait vs Landscape Viewport Detection
+  // Instant Portrait vs Landscape Viewport & matchMedia Transition (no black screen delay)
   useEffect(() => {
-    const updateViewport = () => {
+    const landscapeMql =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(orientation: landscape)')
+        : null;
+
+    const applyOrientationNow = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
+      const isLandscapeNow =
+        detectIsTVDevice() || Boolean(landscapeMql?.matches) || w > h;
+
+      if (isLandscapeNow) {
+        // Immediately hide portrait info card underneath with zero React animation delay
+        if (portraitCardRef.current) {
+          portraitCardRef.current.style.display = 'none';
+        }
+        if (portraitTopBarRef.current) {
+          portraitTopBarRef.current.style.display = 'none';
+        }
+        if (Capacitor.isNativePlatform() && !multiViewOpen) {
+          if (lastAppliedPortraitRef.current !== false) {
+            lastAppliedPortraitRef.current = false;
+            try {
+              if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
+                void NativePlayer.setPortrait({ isPortrait: false });
+              }
+              if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
+                void NativePlayer.setImmersive({ enabled: true });
+              }
+            } catch {}
+          }
+        }
+      } else {
+        if (portraitCardRef.current) {
+          portraitCardRef.current.style.display = '';
+        }
+        if (portraitTopBarRef.current) {
+          portraitTopBarRef.current.style.display = '';
+        }
+      }
+
+      setIsLandscapeMedia(isLandscapeNow);
       setViewportSize({ width: w, height: h });
       if (w >= h && w >= 720) {
         setLandscapeForced(false);
       }
     };
-    window.addEventListener('resize', updateViewport);
-    window.addEventListener('orientationchange', updateViewport);
+
+    applyOrientationNow();
+    window.addEventListener('resize', applyOrientationNow);
+    window.addEventListener('orientationchange', applyOrientationNow);
+    if (landscapeMql) {
+      if (typeof landscapeMql.addEventListener === 'function') {
+        landscapeMql.addEventListener('change', applyOrientationNow);
+      } else if (typeof landscapeMql.addListener === 'function') {
+        landscapeMql.addListener(applyOrientationNow);
+      }
+    }
     return () => {
-      window.removeEventListener('resize', updateViewport);
-      window.removeEventListener('orientationchange', updateViewport);
+      window.removeEventListener('resize', applyOrientationNow);
+      window.removeEventListener('orientationchange', applyOrientationNow);
+      if (landscapeMql) {
+        if (typeof landscapeMql.removeEventListener === 'function') {
+          landscapeMql.removeEventListener('change', applyOrientationNow);
+        } else if (typeof landscapeMql.removeListener === 'function') {
+          landscapeMql.removeListener(applyOrientationNow);
+        }
+      }
     };
-  }, []);
+  }, [multiViewOpen]);
 
   // Keep Playing Outside the App: Auto Picture-in-Picture + MediaSession + Background Resume
   useEffect(() => {
@@ -3002,6 +3083,7 @@ export function VideoPlayerModal({
 
   const isTvOrLandscape =
     detectIsTVDevice() ||
+    isLandscapeMedia ||
     (typeof window !== 'undefined' && window.innerWidth > window.innerHeight);
 
   const isPortraitLayout =
@@ -3061,8 +3143,9 @@ export function VideoPlayerModal({
             isSeekingRef.current = true;
             setCurrentTime(initialProgressRef.current);
             currentTimeRef.current = initialProgressRef.current;
-            await NativePlayer.seekTo({ positionMs: Math.floor(initialProgressRef.current * 1000) }).catch(() => {});
-            lockSeekingWindow(900);
+            await NativePlayer.seekTo({ seconds: initialProgressRef.current }).catch(() => {});
+            seekCooldownUntilRef.current = Date.now() + 500;
+            lockSeekingWindow(500);
           }
           void fetchNativeTracks();
         });
@@ -3120,17 +3203,20 @@ export function VideoPlayerModal({
       const targetPortrait =
         isTvOrLandscape || screenW > screenH ? false : isPortraitLayout;
       const boxHeight = targetPortrait ? Math.round((screenW * 9) / 16) : screenH;
-      if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
-        void NativePlayer.setPortrait({ isPortrait: targetPortrait });
-      } else if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
-        void NativePlayer.updateLayout({
-          isPortrait: targetPortrait,
-          height: boxHeight,
-          width: screenW,
-        });
-      }
-      if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
-        void NativePlayer.setImmersive({ enabled: !targetPortrait });
+      if (lastAppliedPortraitRef.current !== targetPortrait) {
+        lastAppliedPortraitRef.current = targetPortrait;
+        if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
+          void NativePlayer.setPortrait({ isPortrait: targetPortrait });
+        } else if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
+          void NativePlayer.updateLayout({
+            isPortrait: targetPortrait,
+            height: boxHeight,
+            width: screenW,
+          });
+        }
+        if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
+          void NativePlayer.setImmersive({ enabled: !targetPortrait });
+        }
       }
       if (NativePlayer && typeof NativePlayer.setResizeMode === 'function') {
         void NativePlayer.setResizeMode({ mode: aspectMode });
@@ -3145,11 +3231,26 @@ export function VideoPlayerModal({
     let saveTick = 0;
 
     const pollPosition = async () => {
-      if (disposed || isSeekingRef.current) return;
+      if (
+        disposed ||
+        isDraggingScrubberRef.current ||
+        isSeekingRef.current ||
+        Date.now() < seekCooldownUntilRef.current
+      ) {
+        return;
+      }
       if (!NativePlayer || typeof NativePlayer.getPosition !== 'function') return;
       try {
         const res = await NativePlayer.getPosition();
-        if (disposed || isSeekingRef.current || !res) return;
+        if (
+          disposed ||
+          isDraggingScrubberRef.current ||
+          isSeekingRef.current ||
+          Date.now() < seekCooldownUntilRef.current ||
+          !res
+        ) {
+          return;
+        }
 
         const rawPosMs =
           typeof res.positionMs === 'number'
@@ -3901,6 +4002,7 @@ export function VideoPlayerModal({
         {/* Floating Back and TXT / Settings buttons on Portrait 16:9 Cutout */}
         {isPortraitLayout && !multiViewOpen && (
           <div
+            ref={portraitTopBarRef}
             data-player-ui="true"
             onClick={(e) => e.stopPropagation()}
             className="absolute top-0 inset-x-0 z-30 flex items-center justify-between p-3 pt-8 pointer-events-auto"
@@ -4593,9 +4695,15 @@ export function VideoPlayerModal({
                     }
                     disabled={effectiveDurationSec <= 0}
                     onPointerDown={() => {
+                      isDraggingScrubberRef.current = true;
                       isSeekingRef.current = true;
                     }}
                     onTouchStart={() => {
+                      isDraggingScrubberRef.current = true;
+                      isSeekingRef.current = true;
+                    }}
+                    onMouseDown={() => {
+                      isDraggingScrubberRef.current = true;
                       isSeekingRef.current = true;
                     }}
                     onChange={(e) => {
@@ -4605,11 +4713,24 @@ export function VideoPlayerModal({
                     }}
                     onPointerUp={(e) => {
                       const next = Number((e.currentTarget as HTMLInputElement).value);
+                      isDraggingScrubberRef.current = false;
                       scheduleSeekCommit(next, true);
                     }}
                     onTouchEnd={(e) => {
                       const next = Number((e.currentTarget as HTMLInputElement).value);
+                      isDraggingScrubberRef.current = false;
                       scheduleSeekCommit(next, true);
+                    }}
+                    onMouseUp={(e) => {
+                      const next = Number((e.currentTarget as HTMLInputElement).value);
+                      isDraggingScrubberRef.current = false;
+                      scheduleSeekCommit(next, true);
+                    }}
+                    onPointerCancel={() => {
+                      isDraggingScrubberRef.current = false;
+                    }}
+                    onTouchCancel={() => {
+                      isDraggingScrubberRef.current = false;
                     }}
                     className="w-full accent-blue-500 cursor-pointer h-1.5"
                   />
@@ -4793,7 +4914,10 @@ export function VideoPlayerModal({
 
       {/* PORTRAIT MODE SPLIT-VIEW: Control Toolbar + Channel/Movie Info + Live EPG Schedule */}
       {isPortraitLayout && !multiViewOpen && (
-        <div className="flex-1 min-h-0 flex flex-col bg-[#09090b]">
+        <div
+          ref={portraitCardRef}
+          className="flex-1 min-h-0 flex flex-col bg-[#09090b]"
+        >
           {/* VOD Seek Bar or Live Timeshift Bar */}
           {canSeekVod && (
             <div className="border-b border-white/8 bg-[#0D1017] px-4 pt-2.5 pb-2 space-y-1">
@@ -4809,9 +4933,15 @@ export function VideoPlayerModal({
                 }
                 disabled={effectiveDurationSec <= 0}
                 onPointerDown={() => {
+                  isDraggingScrubberRef.current = true;
                   isSeekingRef.current = true;
                 }}
                 onTouchStart={() => {
+                  isDraggingScrubberRef.current = true;
+                  isSeekingRef.current = true;
+                }}
+                onMouseDown={() => {
+                  isDraggingScrubberRef.current = true;
                   isSeekingRef.current = true;
                 }}
                 onChange={(e) => {
@@ -4820,11 +4950,24 @@ export function VideoPlayerModal({
                 }}
                 onPointerUp={(e) => {
                   const next = Number((e.currentTarget as HTMLInputElement).value);
+                  isDraggingScrubberRef.current = false;
                   scheduleSeekCommit(next, true);
                 }}
                 onTouchEnd={(e) => {
                   const next = Number((e.currentTarget as HTMLInputElement).value);
+                  isDraggingScrubberRef.current = false;
                   scheduleSeekCommit(next, true);
+                }}
+                onMouseUp={(e) => {
+                  const next = Number((e.currentTarget as HTMLInputElement).value);
+                  isDraggingScrubberRef.current = false;
+                  scheduleSeekCommit(next, true);
+                }}
+                onPointerCancel={() => {
+                  isDraggingScrubberRef.current = false;
+                }}
+                onTouchCancel={() => {
+                  isDraggingScrubberRef.current = false;
                 }}
                 className="w-full accent-blue-500 cursor-pointer h-1.5"
               />

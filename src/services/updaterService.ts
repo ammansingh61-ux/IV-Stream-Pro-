@@ -1,8 +1,8 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
-export const GITHUB_RELEASES_LIST_URL =
-  'https://api.github.com/repos/ammansingh61-ux/IV-Stream-Pro-/releases';
-export const INSTALLED_BUILD_ID_STORAGE_KEY = 'imstream_installed_build_id';
+export const GITHUB_WEB_COMMIT_URL =
+  'https://api.github.com/repos/ammansingh61-ux/IV-Stream-Pro-/commits/gh-pages';
+export const WEB_SHA_STORAGE_KEY = 'imstream_web_sha';
 const GITHUB_REQUEST_HEADERS = {
   Accept: 'application/vnd.github+json',
   'User-Agent': 'iMStream-App',
@@ -12,50 +12,42 @@ interface NativePlayerUpdaterPlugin {
   installUpdate: (options: { url: string }) => Promise<void>;
 }
 
-const NativePlayer = registerPlugin<NativePlayerUpdaterPlugin>('NativePlayer');
+// Kept intact so existing NativePlayer Capacitor plugin bridge remains registered.
+export const NativePlayerUpdater = registerPlugin<NativePlayerUpdaterPlugin>('NativePlayer');
 
 export interface AppReleaseUpdate {
   version: string;
   tagName: string;
   titleLabel: string;
   releaseNotes: string;
-  apkDownloadUrl: string;
+  webSha: string;
   htmlUrl: string;
   publishedAt: string;
-  remoteBuildId: string;
 }
 
 export type UpdateCheckResult =
   | { status: 'update-available'; update: AppReleaseUpdate }
   | { status: 'up-to-date'; latestVersion: string; message: string };
 
-interface GitHubReleaseAsset {
-  name?: string;
-  updated_at?: string;
-  size?: number;
-  browser_download_url?: string;
-}
-
-interface GitHubReleaseResponse {
-  tag_name?: string;
-  name?: string;
-  body?: string;
+interface GitHubCommitResponse {
+  sha?: string;
   html_url?: string;
-  updated_at?: string;
-  published_at?: string;
-  created_at?: string;
-  assets?: GitHubReleaseAsset[];
+  commit?: {
+    message?: string;
+    author?: { date?: string };
+    committer?: { date?: string };
+  };
 }
 
 export function stripLeadingV(version: string): string {
   return version.trim().replace(/^v+/i, '');
 }
 
-async function fetchGitHubReleases(): Promise<GitHubReleaseResponse[]> {
+async function fetchLatestWebCommit(): Promise<GitHubCommitResponse | null> {
   if (Capacitor.isNativePlatform()) {
     try {
       const nativeRes = await CapacitorHttp.get({
-        url: GITHUB_RELEASES_LIST_URL,
+        url: GITHUB_WEB_COMMIT_URL,
         connectTimeout: 12000,
         readTimeout: 12000,
         headers: GITHUB_REQUEST_HEADERS,
@@ -65,9 +57,9 @@ async function fetchGitHubReleases(): Promise<GitHubReleaseResponse[]> {
       }
       const parsed =
         typeof nativeRes.data === 'string'
-          ? (JSON.parse(nativeRes.data) as GitHubReleaseResponse[])
-          : (nativeRes.data as GitHubReleaseResponse[]);
-      if (Array.isArray(parsed)) {
+          ? (JSON.parse(nativeRes.data) as GitHubCommitResponse)
+          : (nativeRes.data as GitHubCommitResponse);
+      if (parsed && typeof parsed === 'object') {
         return parsed;
       }
     } catch {
@@ -75,30 +67,29 @@ async function fetchGitHubReleases(): Promise<GitHubReleaseResponse[]> {
     }
   }
 
-  const res = await fetch(GITHUB_RELEASES_LIST_URL, {
+  const res = await fetch(GITHUB_WEB_COMMIT_URL, {
     headers: GITHUB_REQUEST_HEADERS,
     cache: 'no-store',
   });
   if (!res.ok) {
     throw new Error(`GitHub API HTTP ${res.status}`);
   }
-  const data = (await res.json()) as GitHubReleaseResponse[];
-  return Array.isArray(data) ? data : [];
+  return (await res.json()) as GitHubCommitResponse;
 }
 
-function getStoredInstalledBuildId(): string | null {
+function getStoredWebSha(): string | null {
   try {
-    const val = localStorage.getItem(INSTALLED_BUILD_ID_STORAGE_KEY);
+    const val = localStorage.getItem(WEB_SHA_STORAGE_KEY);
     return val && val.trim() ? val.trim() : null;
   } catch {
     return null;
   }
 }
 
-export function saveInstalledBuildId(buildId: string): void {
-  if (!buildId) return;
+export function saveInstalledWebSha(sha: string): void {
+  if (!sha) return;
   try {
-    localStorage.setItem(INSTALLED_BUILD_ID_STORAGE_KEY, buildId);
+    localStorage.setItem(WEB_SHA_STORAGE_KEY, sha);
   } catch {
     // Ignore storage write failure
   }
@@ -107,103 +98,74 @@ export function saveInstalledBuildId(buildId: string): void {
 export async function checkForAppUpdate(
   currentAppVersion: string
 ): Promise<UpdateCheckResult> {
-  const releases = await fetchGitHubReleases();
-  const latestRelease =
-    releases.find((r) => r.tag_name === 'latest') || releases[0] || null;
+  const data = await fetchLatestWebCommit();
+  const latestWebSha = typeof data?.sha === 'string' ? data.sha.trim() : '';
 
-  if (!latestRelease) {
+  if (!latestWebSha) {
     return {
       status: 'up-to-date',
       latestVersion: stripLeadingV(currentAppVersion),
-      message: 'You are up to date!',
+      message: 'You are up to date! (Latest version active)',
     };
   }
 
-  const rawTag =
-    typeof latestRelease.tag_name === 'string' ? latestRelease.tag_name.trim() : '';
-  const cleanedVersion = stripLeadingV(rawTag) || stripLeadingV(currentAppVersion);
-  const assets = Array.isArray(latestRelease.assets) ? latestRelease.assets : [];
+  const savedWebSha = getStoredWebSha();
 
-  const apkAsset = assets.find(
-    (a) =>
-      typeof a?.name === 'string' &&
-      a.name.endsWith('.apk') &&
-      typeof a?.browser_download_url === 'string' &&
-      a.browser_download_url.length > 0
-  );
-
-  const apkDownloadUrl = apkAsset?.browser_download_url || '';
-
-  if (!apkAsset || !apkDownloadUrl) {
+  // First boot: silently register the active build SHA as up to date.
+  if (!savedWebSha) {
+    saveInstalledWebSha(latestWebSha);
     return {
       status: 'up-to-date',
-      latestVersion: cleanedVersion,
-      message: 'You are up to date!',
+      latestVersion: latestWebSha.slice(0, 7),
+      message: 'You are up to date! (Latest version active)',
     };
   }
 
-  const remoteBuildId = `${apkAsset.updated_at}_${apkAsset.size}`;
-  const installedBuildId = getStoredInstalledBuildId();
-
-  // Never overwrite imstream_installed_build_id during startup/check.
-  // Only save it when the user taps "Install Update".
-  if (remoteBuildId === installedBuildId) {
+  if (latestWebSha === savedWebSha) {
     return {
       status: 'up-to-date',
-      latestVersion: cleanedVersion,
-      message: 'You are up to date!',
+      latestVersion: latestWebSha.slice(0, 7),
+      message: 'You are up to date! (Latest version active)',
     };
   }
 
-  const publishedAt = String(
-    apkAsset.updated_at || latestRelease.updated_at || latestRelease.published_at || ''
-  ).trim();
-
-  const titleLabel =
-    !rawTag || rawTag.toLowerCase() === 'latest'
-      ? publishedAt
-        ? `Latest (${publishedAt.slice(0, 10)})`
-        : 'Latest'
-      : `v${cleanedVersion}`;
+  const shortSha = latestWebSha.slice(0, 7);
+  const publishedAt =
+    data?.commit?.committer?.date || data?.commit?.author?.date || '';
+  const commitMessage =
+    typeof data?.commit?.message === 'string' && data.commit.message.trim().length > 0
+      ? data.commit.message.trim()
+      : 'A newer UI update is ready to apply instantly without downloading an APK.';
 
   return {
     status: 'update-available',
     update: {
-      version: cleanedVersion,
-      tagName: rawTag || 'latest',
-      titleLabel,
-      releaseNotes:
-        typeof latestRelease.body === 'string' && latestRelease.body.trim().length > 0
-          ? latestRelease.body.trim()
-          : 'New release build available with stability improvements and fixes.',
-      apkDownloadUrl,
-      htmlUrl:
-        typeof latestRelease.html_url === 'string'
-          ? latestRelease.html_url
-          : apkDownloadUrl,
+      version: shortSha,
+      tagName: 'gh-pages',
+      titleLabel: `Build ${shortSha}`,
+      releaseNotes: commitMessage,
+      webSha: latestWebSha,
+      htmlUrl: typeof data?.html_url === 'string' ? data.html_url : '',
       publishedAt,
-      remoteBuildId,
     },
   };
 }
 
-export async function triggerAppUpdateInstall(
-  apkDownloadUrl: string,
-  remoteBuildId?: string
-): Promise<void> {
-  if (remoteBuildId) {
-    saveInstalledBuildId(remoteBuildId);
+export async function applyInstantWebUpdate(webSha: string): Promise<void> {
+  if (webSha) {
+    saveInstalledWebSha(webSha);
   }
 
-  if (Capacitor.isNativePlatform()) {
-    try {
-      await NativePlayer.installUpdate({ url: apkDownloadUrl });
-      return;
-    } catch {
-      window.open(apkDownloadUrl, '_blank', 'noopener,noreferrer');
-      return;
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const cacheKeys = await window.caches.keys();
+      await Promise.all(cacheKeys.map((key) => window.caches.delete(key)));
     }
+  } catch {
+    // Continue reload even if cache clearing is unavailable
   }
 
-  window.open(apkDownloadUrl, '_blank', 'noopener,noreferrer');
+  if (typeof window !== 'undefined') {
+    window.location.reload();
+  }
 }

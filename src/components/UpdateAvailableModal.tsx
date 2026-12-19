@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Download, Loader2, Sparkles } from 'lucide-react';
+import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import type { AppReleaseUpdate } from '../services/updaterService';
 
 interface UpdateAvailableModalProps {
@@ -62,7 +62,7 @@ export function UpdateAvailableModal({
               Update Available ({update.titleLabel})
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              A newer APK build of iMStream is ready to download and install.
+              A new UI update of iMStream is ready to apply instantly inside the app.
             </p>
           </div>
         </div>
@@ -86,6 +86,7 @@ export function UpdateAvailableModal({
           <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-1">
             <button
               type="button"
+              tabIndex={0}
               disabled={isDownloading}
               onClick={onLater}
               className="min-h-[46px] rounded-xl border border-white/15 bg-[#181C28] px-5 py-2.5 text-sm font-semibold text-slate-200 transition-all hover:bg-[#22283A] focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 focus:ring-offset-[#10131C] disabled:opacity-50"
@@ -95,6 +96,7 @@ export function UpdateAvailableModal({
             <button
               ref={installBtnRef}
               type="button"
+              tabIndex={0}
               disabled={isDownloading}
               onClick={onInstallUpdate}
               className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-all hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#10131C] disabled:opacity-80"
@@ -102,12 +104,12 @@ export function UpdateAvailableModal({
               {isDownloading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Downloading update...</span>
+                  <span>Reloading...</span>
                 </>
               ) : (
                 <>
-                  <Download className="h-4 w-4" />
-                  <span>Install Update</span>
+                  <RefreshCw className="h-4 w-4" />
+                  <span>Reload &amp; Apply Now</span>
                 </>
               )}
             </button>

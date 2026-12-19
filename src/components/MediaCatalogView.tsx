@@ -288,6 +288,35 @@ export function MediaCatalogView({
     return displayedItems[0] || null;
   }, [displayedItems, focusedChannelId, mode]);
 
+  if (activePlaylist.sourceType === 'starter') {
+    return (
+      <div className="flex w-full min-h-[calc(100vh-140px)] items-center justify-center px-6 py-12">
+        <div className="flex w-full max-w-xl flex-col items-center justify-center gap-6 rounded-3xl border border-white/10 bg-[#0D1017] px-8 py-14 text-center shadow-2xl">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-500/30 bg-blue-600/15 text-blue-400">
+            <Tv className="h-8 w-8" />
+          </div>
+          <div className="space-y-2.5">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              {viewTitle}
+            </h1>
+            <p className="text-sm sm:text-base leading-relaxed text-slate-300">
+              No playlist added yet. Add your own M3U link, M3U file, or Xtream Codes login to start watching.
+            </p>
+          </div>
+          <button
+            type="button"
+            tabIndex={0}
+            onClick={() => onOpenConnectModal('xtream')}
+            className="inline-flex min-h-[50px] items-center justify-center gap-2.5 rounded-xl bg-blue-600 px-7 py-3 text-sm sm:text-base font-bold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 active:scale-[0.98]"
+          >
+            <Plus className="h-5 w-5" />
+            <span>Add Playlist / Source</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`w-full max-w-none pt-5 pb-24 md:pb-12 ${isTvMode ? 'px-5 md:px-8 md:pt-6 md:pb-10' : 'px-3 sm:px-6 lg:px-8'}`}>
       {pinToast && (

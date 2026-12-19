@@ -249,7 +249,7 @@ export function HeaderBar({
             ) : (
               <span className="text-xs font-medium text-slate-400 truncate">
                 {activePlaylist.sourceType === 'starter'
-                  ? 'Ready to stream · Add your M3U or Xtream source'
+                  ? 'No playlist added yet'
                   : `${activePlaylist.name} · ${
                       activePlaylist.sourceType === 'xtream' ? 'Xtream Codes' : 'M3U Playlist'
                     }`}

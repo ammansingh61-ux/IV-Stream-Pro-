@@ -17,9 +17,8 @@ import { UpdateAvailableModal } from './components/UpdateAvailableModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { detectIsTVDevice, detectIsTvOrWideScreen } from './utils/device';
 import { useDpadNavigation } from './utils/useDpadNavigation';
+import { rebuildCategoriesFromItems } from './utils/categoryGrouping';
 import {
-  STARTER_CATEGORIES,
-  STARTER_MEDIA_ITEMS,
   STARTER_PLAYLIST,
   STARTER_PLAYLIST_ID,
 } from './data/starterPlaylist';
@@ -41,8 +40,8 @@ import {
 import { logDiagnostic } from './services/diagnosticService';
 import { getLicenseStatus, type LicenseStatus } from './services/licenseService';
 import {
+  applyInstantWebUpdate,
   checkForAppUpdate,
-  triggerAppUpdateInstall,
   type AppReleaseUpdate,
 } from './services/updaterService';
 import { launchExternalVlc } from './utils/m3uParser';
@@ -178,17 +177,18 @@ function writeJsonSafe(key: string, value: unknown): void {
 export default function App() {
   const [playlists, setPlaylists] = useState<PlaylistProfile[]>(() => {
     const saved = readJson<PlaylistProfile[]>(STORAGE_KEYS.playlists, []);
-    if (saved.length === 0) return [STARTER_PLAYLIST];
-    return saved.map((pl) =>
-      pl.id === STARTER_PLAYLIST_ID
-        ? { ...pl, categories: STARTER_CATEGORIES, counts: STARTER_PLAYLIST.counts }
-        : pl
+    // Purge legacy built-in demo playlists so the app stays pure BYOP.
+    return saved.filter(
+      (pl) => pl.sourceType !== 'starter' && pl.id !== 'starter-open-media' && pl.id !== STARTER_PLAYLIST_ID
     );
   });
 
   const [activePlaylistId, setActivePlaylistId] = useState<string>(() => {
     const savedId = localStorage.getItem(STORAGE_KEYS.activePlaylistId);
-    return savedId || STARTER_PLAYLIST_ID;
+    if (!savedId || savedId === 'starter-open-media' || savedId === STARTER_PLAYLIST_ID) {
+      return '';
+    }
+    return savedId;
   });
 
   const activePlaylist = useMemo(
@@ -267,7 +267,7 @@ export default function App() {
     [activePlaylist.id, modificationsMap]
   );
 
-  const [items, setItems] = useState<MediaItem[]>(STARTER_MEDIA_ITEMS);
+  const [items, setItems] = useState<MediaItem[]>([]);
   const [activeTab, setActiveTab] = useState<NavTab>(() => settings.startupTab || 'home');
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -371,14 +371,18 @@ export default function App() {
   useEffect(() => {
     const compactProfiles = playlists.map((pl) => ({
       ...pl,
-      categories: pl.id === STARTER_PLAYLIST_ID ? pl.categories : [],
+      categories: [],
     }));
     writeJsonSafe(STORAGE_KEYS.playlists, compactProfiles);
   }, [playlists]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.activePlaylistId, activePlaylist.id);
+      if (activePlaylist.id === STARTER_PLAYLIST_ID) {
+        localStorage.removeItem(STORAGE_KEYS.activePlaylistId);
+      } else {
+        localStorage.setItem(STORAGE_KEYS.activePlaylistId, activePlaylist.id);
+      }
     } catch {
       // Ignore storage quota errors
     }
@@ -419,7 +423,7 @@ export default function App() {
       error: null,
     });
     if (activePlaylist.id === STARTER_PLAYLIST_ID) {
-      setItems(STARTER_MEDIA_ITEMS);
+      setItems([]);
       return;
     }
     Promise.all([
@@ -430,13 +434,28 @@ export default function App() {
       if (cancelled) return;
       setItems(cachedItems);
       fetchedMovieCatIdsRef.current = new Set(cachedMovieCatIds);
-      if (cachedCategories.length > 0) {
+      const nextCategories =
+        cachedItems.length > 0
+          ? rebuildCategoriesFromItems(cachedItems, cachedCategories)
+          : cachedCategories;
+      if (nextCategories.length > 0) {
+        const categoriesChanged =
+          nextCategories.length !== cachedCategories.length ||
+          nextCategories.some((cat, idx) => {
+            const prev = cachedCategories[idx];
+            return !prev || prev.id !== cat.id || prev.name !== cat.name || prev.count !== cat.count;
+          });
+        if (categoriesChanged) {
+          void savePlaylistCategoriesToCache(activePlaylist.id, nextCategories);
+        }
         setPlaylists((prev) =>
-          prev.map((pl) =>
-            pl.id === activePlaylist.id && pl.categories.length === 0
-              ? { ...pl, categories: cachedCategories }
-              : pl
-          )
+          prev.map((pl) => {
+            if (pl.id !== activePlaylist.id) return pl;
+            if (pl.categories.length === 0 || pl.categories.length < nextCategories.length) {
+              return { ...pl, categories: nextCategories };
+            }
+            return pl;
+          })
         );
       }
     });
@@ -905,11 +924,13 @@ export default function App() {
     await deletePlaylistItemsFromCache(playlistId);
     setPlaylists((prev) => {
       const remaining = prev.filter((p) => p.id !== playlistId);
-      const nextList = remaining.length > 0 ? remaining : [STARTER_PLAYLIST];
       if (activePlaylistId === playlistId) {
-        setActivePlaylistId(nextList[0].id);
+        setActivePlaylistId(remaining.length > 0 ? remaining[0].id : '');
+        if (remaining.length === 0) {
+          setItems([]);
+        }
       }
-      return nextList;
+      return remaining;
     });
   };
 
@@ -1013,7 +1034,7 @@ export default function App() {
           STORAGE_KEYS.playlists,
           nextProfilesWithLive.map((pl) => ({
             ...pl,
-            categories: pl.id === STARTER_PLAYLIST_ID ? pl.categories : [],
+            categories: [],
           }))
         );
         try {
@@ -1723,7 +1744,7 @@ export default function App() {
           setUpdateModalInfo(result.update);
           setUpdateStatusBanner(null);
         } else if (isManual) {
-          const msg = result.message || 'You are up to date!';
+          const msg = result.message || 'You are up to date! (Latest version active)';
           setUpdateStatusBanner({ message: msg, variant: 'success' });
           showAppToast(msg, 'success');
         }
@@ -1758,19 +1779,9 @@ export default function App() {
     setUpdateInstallError(null);
     setIsDownloadingUpdate(true);
     try {
-      await triggerAppUpdateInstall(
-        updateModalInfo.apkDownloadUrl,
-        updateModalInfo.remoteBuildId
-      );
-      if (!Capacitor.isNativePlatform()) {
-        window.setTimeout(() => {
-          setIsDownloadingUpdate(false);
-        }, 700);
-      } else {
-        setIsDownloadingUpdate(false);
-      }
+      await applyInstantWebUpdate(updateModalInfo.webSha);
     } catch {
-      setUpdateInstallError('Failed to download update. Please try again.');
+      setUpdateInstallError('Failed to apply update. Please try again.');
       setIsDownloadingUpdate(false);
     }
   }, [isDownloadingUpdate, updateModalInfo]);

@@ -143,11 +143,6 @@ const AUTO_FOLDER_RULES: Array<{ name: string; keywords: string[] }> = [
       'cinema',
       'entertainment',
       'show',
-      'bunny',
-      'dream',
-      'sintel',
-      'mux',
-      'blaze',
     ],
   },
 ];
@@ -374,3 +369,131 @@ export function groupItemsByCategory(params: {
     favoritesCount,
   };
 }
+
+/**
+ * Rebuilds organized Live TV, Movie, and Series categories from saved MediaItems
+ * using categoryName / group-title / categoryId (with smart folder fallback for
+ * uncategorized entries) while preserving any valid existing category metadata.
+ */
+export function rebuildCategoriesFromItems(
+  items: MediaItem[],
+  existingCategories: CategoryItem[] = []
+): CategoryItem[] {
+  if (items.length === 0) return existingCategories;
+
+  const existingById = new Map<string, CategoryItem>();
+  const existingByRawId = new Map<string, CategoryItem>();
+
+  for (const cat of existingCategories) {
+    if (!cat || !cat.id) continue;
+    existingById.set(cat.id, cat);
+    const raw = stripSectionPrefix(cat.id);
+    if (raw) {
+      existingByRawId.set(`${cat.type}:${raw}`, cat);
+      if (!existingByRawId.has(raw)) existingByRawId.set(raw, cat);
+    }
+  }
+
+  const rebuiltMap = new Map<string, CategoryItem>();
+
+  // Keep existing named categories (preserves lazy-loaded Xtream movie folders)
+  for (const cat of existingCategories) {
+    if (!cat || !cat.id || !cat.name) continue;
+    if (GENERIC_CATEGORY_NAMES.has(cat.name.trim().toLowerCase())) continue;
+    rebuiltMap.set(cat.id, { ...cat, count: 0 });
+  }
+
+  for (const item of items) {
+    const rawCatId = stripSectionPrefix(item.categoryId);
+    const matched =
+      existingById.get(item.categoryId) ||
+      existingByRawId.get(`${item.type}:${rawCatId}`) ||
+      existingByRawId.get(rawCatId);
+
+    const extItem = item as MediaItem & {
+      group?: string;
+      groupTitle?: string;
+      category_name?: string;
+    };
+    const candidateGroup = (
+      extItem.category_name ||
+      extItem.groupTitle ||
+      extItem.group ||
+      item.categoryName ||
+      ''
+    ).trim();
+
+    let resolvedId: string;
+    let resolvedName: string;
+
+    if (matched && !GENERIC_CATEGORY_NAMES.has(matched.name.trim().toLowerCase())) {
+      resolvedId = matched.id;
+      resolvedName = matched.name.trim();
+    } else if (!GENERIC_CATEGORY_NAMES.has(candidateGroup.toLowerCase())) {
+      resolvedId =
+        item.categoryId && rawCatId && rawCatId.toLowerCase() !== 'uncategorized'
+          ? item.categoryId.includes(':')
+            ? item.categoryId
+            : `${item.type}:${rawCatId}`
+          : `${item.type}:${slugifyFolder(candidateGroup)}`;
+      resolvedName = candidateGroup;
+    } else if (
+      rawCatId &&
+      rawCatId.toLowerCase() !== 'uncategorized' &&
+      rawCatId.toLowerCase() !== 'general' &&
+      rawCatId.toLowerCase() !== 'all'
+    ) {
+      resolvedId = item.categoryId.includes(':') ? item.categoryId : `${item.type}:${rawCatId}`;
+      resolvedName = `Category ${rawCatId}`;
+    } else {
+      const folderName = classifySmartDefaultFolder(item);
+      resolvedId = `${item.type}:auto-${slugifyFolder(folderName)}`;
+      resolvedName = folderName;
+    }
+
+    const existingEntry = rebuiltMap.get(resolvedId);
+    const isSports =
+      Boolean(item.isSports) ||
+      Boolean(existingEntry?.isSports) ||
+      resolvedName.toLowerCase().includes('sport');
+
+    if (existingEntry) {
+      existingEntry.count += 1;
+      if (isSports) existingEntry.isSports = true;
+    } else {
+      rebuiltMap.set(resolvedId, {
+        id: resolvedId,
+        name: resolvedName,
+        type: item.type,
+        count: 1,
+        isSports,
+      });
+    }
+  }
+
+  // Keep categories with items OR existing Xtream movie categories awaiting lazy sync
+  const result: CategoryItem[] = [];
+  for (const cat of rebuiltMap.values()) {
+    const orig = existingById.get(cat.id);
+    if (cat.count > 0) {
+      result.push(cat);
+    } else if (cat.type === 'movie' && orig) {
+      result.push({ ...cat, count: orig.count || 0 });
+    }
+  }
+
+  const sectionRank: Record<MediaSection, number> = {
+    live: 0,
+    movie: 1,
+    series: 2,
+  };
+
+  result.sort((a, b) => {
+    const sr = (sectionRank[a.type] ?? 3) - (sectionRank[b.type] ?? 3);
+    if (sr !== 0) return sr;
+    return a.name.localeCompare(b.name);
+  });
+
+  return result;
+}
+

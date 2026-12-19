@@ -12,7 +12,6 @@ import {
   Star,
   Tv,
 } from 'lucide-react';
-import { FEATURED_CAROUSEL_ITEMS } from '../data/starterPlaylist';
 import type {
   AppInterfaceLayout,
   AppSettings,
@@ -102,12 +101,36 @@ export function HomeView({
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
 
+  const hasUserPlaylist = activePlaylist.sourceType !== 'starter' && items.length > 0;
+
+  // Build featured spotlight dynamically from the user's own VOD items (no hardcoded demo streams).
+  const featuredItems = useMemo<FeaturedItem[]>(() => {
+    if (activePlaylist.sourceType === 'starter') return [];
+    const vodCandidates = items.filter(
+      (i) => (i.type === 'movie' || i.type === 'series') && (i.backdrop || i.poster || i.logo)
+    );
+    return vodCandidates.slice(0, 5).map((i) => ({
+      id: i.id,
+      title: i.name,
+      subtitle: i.categoryName || '',
+      typeLabel: i.type === 'series' ? 'TV Show' : 'Movie',
+      year: i.year || '',
+      genre: i.genre || i.categoryName || '',
+      rating: i.rating || '',
+      backdrop: i.backdrop || i.poster || i.logo || '',
+      streamUrl: i.streamUrl,
+      mediaType: i.type === 'series' ? 'series' : 'movie',
+      plot: i.plot || '',
+    }));
+  }, [activePlaylist.sourceType, items]);
+
   useEffect(() => {
+    if (featuredItems.length <= 1) return;
     const timer = setInterval(() => {
-      setSlideIndex((prev) => (prev + 1) % FEATURED_CAROUSEL_ITEMS.length);
+      setSlideIndex((prev) => (prev + 1) % featuredItems.length);
     }, 7000);
     return () => clearInterval(timer);
-  }, []);
+  }, [featuredItems.length]);
 
   useEffect(() => {
     return () => {
@@ -115,7 +138,7 @@ export function HomeView({
     };
   }, []);
 
-  const currentFeatured = FEATURED_CAROUSEL_ITEMS[slideIndex];
+  const currentFeatured = featuredItems[slideIndex % Math.max(1, featuredItems.length)] || null;
 
   // Top 10 Watched Channels from real watch history
   const topChannels = watchHistory
@@ -247,6 +270,36 @@ export function HomeView({
     [hiddenChannelSet, items]
   );
 
+  // Clean BYOP Welcome Empty State across all layouts when no playlist/source has been added yet
+  if (activePlaylist.sourceType === 'starter' || (!hasUserPlaylist && activePlaylist.counts.live + activePlaylist.counts.movie + activePlaylist.counts.series === 0)) {
+    return (
+      <div className="flex w-full min-h-[calc(100vh-140px)] items-center justify-center px-6 py-12">
+        <div className="flex w-full max-w-xl flex-col items-center justify-center gap-6 rounded-3xl border border-white/10 bg-[#0D1017] px-8 py-14 text-center shadow-2xl">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-blue-500/30 bg-blue-600/15 text-blue-400">
+            <Tv className="h-8 w-8" />
+          </div>
+          <div className="space-y-2.5">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              Welcome to iMStream
+            </h1>
+            <p className="text-sm sm:text-base leading-relaxed text-slate-300">
+              No playlist added yet. Add your own M3U link, M3U file, or Xtream Codes login to start watching.
+            </p>
+          </div>
+          <button
+            type="button"
+            tabIndex={0}
+            onClick={() => onOpenConnectModal('xtream')}
+            className="inline-flex min-h-[50px] items-center justify-center gap-2.5 rounded-xl bg-blue-600 px-7 py-3 text-sm sm:text-base font-bold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 active:scale-[0.98]"
+          >
+            <Plus className="h-5 w-5" />
+            <span>Add Playlist / Source</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (interfaceLayout === 'cinema_netflix') {
     const continueAll = [...continueMovies, ...continueSeries].sort(
       (a, b) => b.lastWatchedAt - a.lastWatchedAt
@@ -254,7 +307,8 @@ export function HomeView({
 
     return (
       <div className="pb-24 md:pb-12 space-y-8">
-        {/* Full-Bleed Hero Banner */}
+        {/* Full-Bleed Hero Banner (from user's own playlist VOD items only) */}
+        {currentFeatured && (
         <section
           aria-label="Featured Cinema Spotlight"
           className="relative w-full overflow-hidden bg-[#06070A]"
@@ -275,21 +329,32 @@ export function HomeView({
                   <span className="rounded bg-rose-600 px-2 py-0.5 text-[11px] uppercase tracking-wider text-white">
                     {currentFeatured.typeLabel}
                   </span>
-                  <span>{currentFeatured.year}</span>
-                  <span>·</span>
-                  <span>{currentFeatured.genre}</span>
-                  <span>·</span>
-                  <span className="font-mono text-amber-400">★ {currentFeatured.rating}</span>
+                  {currentFeatured.year && <span>{currentFeatured.year}</span>}
+                  {currentFeatured.genre && (
+                    <>
+                      <span>·</span>
+                      <span>{currentFeatured.genre}</span>
+                    </>
+                  )}
+                  {currentFeatured.rating && (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono text-amber-400">★ {currentFeatured.rating}</span>
+                    </>
+                  )}
                 </div>
                 <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white">
                   {currentFeatured.title}
                 </h1>
-                <p className="text-sm sm:text-base text-slate-200 line-clamp-3">
-                  {currentFeatured.plot}
-                </p>
+                {currentFeatured.plot && (
+                  <p className="text-sm sm:text-base text-slate-200 line-clamp-3">
+                    {currentFeatured.plot}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
+                    tabIndex={0}
                     onClick={() => onPlayFeatured(currentFeatured)}
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white px-6 py-2.5 text-sm font-bold text-slate-950 transition-transform hover:bg-slate-200 active:scale-[0.98]"
                   >
@@ -298,6 +363,7 @@ export function HomeView({
                   </button>
                   <button
                     type="button"
+                    tabIndex={0}
                     disabled={isRefreshingPlaylist}
                     onClick={onRefreshPlaylist}
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/20 bg-black/60 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white backdrop-blur-md hover:bg-white/10 disabled:opacity-60"
@@ -312,6 +378,7 @@ export function HomeView({
             </div>
           </div>
         </section>
+        )}
 
         <div className="w-full px-4 sm:px-6 lg:px-8 space-y-9">
           {/* Continue Watching Carousel */}
@@ -814,37 +881,39 @@ export function HomeView({
         </section>
       )}
 
-      {/* Featured Trending V.O.D Carousel */}
-      {showVod && (
+      {/* Featured Trending V.O.D Carousel (from user's own playlist items only) */}
+      {showVod && currentFeatured && (
         <section aria-label="Trending Video on Demand" className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <SectionHeading accentWord="Trending" restText="V.O.D" />
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                aria-label="Previous featured item"
-                onClick={() =>
-                  setSlideIndex(
-                    (prev) =>
-                      (prev - 1 + FEATURED_CAROUSEL_ITEMS.length) %
-                      FEATURED_CAROUSEL_ITEMS.length
-                  )
-                }
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#12151E] text-slate-200 transition-colors hover:bg-[#1B1F2C]"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="Next featured item"
-                onClick={() =>
-                  setSlideIndex((prev) => (prev + 1) % FEATURED_CAROUSEL_ITEMS.length)
-                }
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#12151E] text-slate-200 transition-colors hover:bg-[#1B1F2C]"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
+            {featuredItems.length > 1 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  tabIndex={0}
+                  aria-label="Previous featured item"
+                  onClick={() =>
+                    setSlideIndex(
+                      (prev) => (prev - 1 + featuredItems.length) % featuredItems.length
+                    )
+                  }
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#12151E] text-slate-200 transition-colors hover:bg-[#1B1F2C]"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  tabIndex={0}
+                  aria-label="Next featured item"
+                  onClick={() =>
+                    setSlideIndex((prev) => (prev + 1) % featuredItems.length)
+                  }
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#12151E] text-slate-200 transition-colors hover:bg-[#1B1F2C]"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0F1219]">
@@ -875,25 +944,36 @@ export function HomeView({
               <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div className="max-w-xl space-y-2">
                   <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-                    <span>{currentFeatured.year}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{currentFeatured.genre}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono text-amber-400">
-                      ★ {currentFeatured.rating}
-                    </span>
+                    {currentFeatured.year && <span>{currentFeatured.year}</span>}
+                    {currentFeatured.genre && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{currentFeatured.genre}</span>
+                      </>
+                    )}
+                    {currentFeatured.rating && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-amber-400">
+                          ★ {currentFeatured.rating}
+                        </span>
+                      </>
+                    )}
                   </div>
                   <h3 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-white text-balance">
                     {currentFeatured.title}
                   </h3>
-                  <p className="text-sm text-slate-300 line-clamp-2">
-                    {currentFeatured.plot}
-                  </p>
+                  {currentFeatured.plot && (
+                    <p className="text-sm text-slate-300 line-clamp-2">
+                      {currentFeatured.plot}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
                   <button
                     type="button"
+                    tabIndex={0}
                     onClick={() => onPlayFeatured(currentFeatured)}
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-500 active:scale-[0.98] whitespace-nowrap"
                   >
@@ -904,22 +984,24 @@ export function HomeView({
               </div>
             </div>
 
-            {/* Carousel Pagination Dots */}
-            <div className="flex items-center justify-center gap-2 bg-[#0A0C12] py-3">
-              {FEATURED_CAROUSEL_ITEMS.map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-label={`Show slide ${idx + 1}: ${item.title}`}
-                  onClick={() => setSlideIndex(idx)}
-                  className={`h-2 rounded-full transition-all ${
-                    idx === slideIndex
-                      ? 'w-6 bg-white'
-                      : 'w-2 bg-slate-600 hover:bg-slate-400'
-                  }`}
-                />
-              ))}
-            </div>
+            {featuredItems.length > 1 && (
+              <div className="flex items-center justify-center gap-2 bg-[#0A0C12] py-3">
+                {featuredItems.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    tabIndex={0}
+                    aria-label={`Show slide ${idx + 1}: ${item.title}`}
+                    onClick={() => setSlideIndex(idx)}
+                    className={`h-2 rounded-full transition-all ${
+                      idx === slideIndex % featuredItems.length
+                        ? 'w-6 bg-white'
+                        : 'w-2 bg-slate-600 hover:bg-slate-400'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </section>
       )}

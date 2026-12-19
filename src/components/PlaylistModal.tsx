@@ -942,22 +942,30 @@ export function PlaylistModal({
 
           {tab === 'manage' && !editingPlaylist && (
             <div className="space-y-3">
+              {playlists.length === 0 && (
+                <div className="rounded-2xl border border-white/10 bg-[#121622] px-5 py-8 text-center space-y-3">
+                  <p className="text-sm text-slate-300">
+                    No playlist added yet. Add your own M3U link, M3U file, or Xtream Codes login to start watching.
+                  </p>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    onClick={() => setTab('xtream')}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+                  >
+                    + Add Playlist / Source
+                  </button>
+                </div>
+              )}
               {playlists.map((pl) => {
                 const isActive = pl.id === activePlaylistId;
-                const typeCode =
-                  pl.sourceType === 'xtream'
-                    ? 'API'
-                    : pl.sourceType === 'starter'
-                      ? 'DEMO'
-                      : 'M3U';
+                const typeCode = pl.sourceType === 'xtream' ? 'API' : 'M3U';
                 const subtitleText =
                   pl.sourceType === 'xtream'
                     ? `Username: ${pl.username || 'N/A'}`
                     : pl.sourceType === 'm3u_url'
                       ? 'Source: M3U URL'
-                      : pl.sourceType === 'm3u_file'
-                        ? 'Source: Local File'
-                        : 'Source: Starter Feed';
+                      : 'Source: Local File';
 
                 return (
                   <div
@@ -1035,7 +1043,7 @@ export function PlaylistModal({
         if (!sheetPlaylist) return null;
         const canSync =
           sheetPlaylist.sourceType === 'xtream' || sheetPlaylist.sourceType === 'm3u_url';
-        const canRemove = sheetPlaylist.sourceType !== 'starter' || playlists.length > 1;
+        const canRemove = sheetPlaylist.sourceType !== 'starter';
         const isRefreshing = refreshingId === sheetPlaylist.id;
 
         return (

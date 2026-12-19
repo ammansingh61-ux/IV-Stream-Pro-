@@ -12,6 +12,7 @@ interface HeaderBarProps {
   onOpenSearch: () => void;
   onOpenSettings: () => void;
   interfaceLayout?: AppInterfaceLayout;
+  hasLeftSidebar?: boolean;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -32,18 +33,78 @@ export function HeaderBar({
   onOpenSearch,
   onOpenSettings,
   interfaceLayout = 'modern_glass',
+  hasLeftSidebar = false,
 }: HeaderBarProps) {
   const isNative = Capacitor.isNativePlatform();
+
+  // Compact Top Utility Strip when left vertical TV sidebar is active
+  if (hasLeftSidebar || interfaceLayout === 'tivimate_grid') {
+    return (
+      <header
+        className={`sticky top-0 z-20 w-full border-b border-white/10 bg-[#080B11]/95 backdrop-blur-md ${
+          isNative ? 'pt-6' : ''
+        }`}
+      >
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            {playlists.length > 1 ? (
+              <div className="relative inline-flex items-center">
+                <select
+                  tabIndex={0}
+                  aria-label="Active Playlist"
+                  value={activePlaylist.id}
+                  onChange={(e) => onSwitchPlaylist(e.target.value)}
+                  className="appearance-none min-h-[40px] max-w-[320px] truncate rounded-xl border border-white/15 bg-[#121723] py-1.5 pl-3 pr-8 text-xs sm:text-sm font-semibold text-white focus:border-sky-400 focus:outline-none cursor-pointer"
+                >
+                  {playlists.map((pl) => (
+                    <option key={pl.id} value={pl.id} className="bg-[#11131A] text-white">
+                      {pl.name} ({pl.counts.live + pl.counts.movie + pl.counts.series})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-slate-400" />
+              </div>
+            ) : (
+              <span className="text-xs sm:text-sm font-semibold text-slate-200 truncate">
+                {activePlaylist.name}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              tabIndex={0}
+              onClick={onOpenSearch}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-[#121723] px-3.5 text-xs sm:text-sm font-semibold text-slate-200 hover:border-sky-400 hover:text-white"
+            >
+              <Search className="h-4 w-4 text-sky-400" />
+              <span>Search</span>
+            </button>
+            <button
+              type="button"
+              tabIndex={0}
+              onClick={() => onOpenConnectModal('xtream')}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 text-xs sm:text-sm font-bold text-slate-950 hover:bg-sky-400"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Source</span>
+            </button>
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   // Minimal Top Bar for Cinema Streaming (Netflix Style)
   if (interfaceLayout === 'cinema_netflix') {
     return (
       <header
-        className={`sticky top-0 z-30 border-b border-white/6 bg-gradient-to-b from-black/95 via-black/80 to-black/60 backdrop-blur-md ${
+        className={`sticky top-0 z-30 w-full border-b border-white/6 bg-gradient-to-b from-black/95 via-black/80 to-black/60 backdrop-blur-md ${
           isNative ? 'pt-10' : ''
         }`}
       >
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="flex h-14 w-full items-center justify-between gap-4 px-4 sm:px-6">
           <button
             type="button"
             onClick={() => onSelectTab('home')}
@@ -109,70 +170,14 @@ export function HeaderBar({
     );
   }
 
-  // Compact Top Utility Strip when TV & Tivimate Grid left rail is active
-  if (interfaceLayout === 'tivimate_grid') {
-    return (
-      <header
-        className={`sticky top-0 z-20 border-b border-white/10 bg-[#080B11]/95 backdrop-blur-md ${
-          isNative ? 'pt-8' : ''
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
-            {playlists.length > 1 ? (
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label="Active Playlist"
-                  value={activePlaylist.id}
-                  onChange={(e) => onSwitchPlaylist(e.target.value)}
-                  className="appearance-none min-h-[40px] max-w-[240px] truncate rounded-xl border border-white/15 bg-[#121723] py-1.5 pl-3 pr-8 text-xs sm:text-sm font-semibold text-white focus:border-sky-400 focus:outline-none cursor-pointer"
-                >
-                  {playlists.map((pl) => (
-                    <option key={pl.id} value={pl.id} className="bg-[#11131A] text-white">
-                      {pl.name} ({pl.counts.live + pl.counts.movie + pl.counts.series})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-slate-400" />
-              </div>
-            ) : (
-              <span className="text-xs sm:text-sm font-semibold text-slate-200 truncate">
-                {activePlaylist.name}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenSearch}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-[#121723] px-3.5 text-xs font-semibold text-slate-200 hover:border-sky-400 hover:text-white"
-            >
-              <Search className="h-4 w-4 text-sky-400" />
-              <span className="hidden sm:inline">Search</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenConnectModal('xtream')}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 text-xs font-bold text-slate-950 hover:bg-sky-400"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add Source</span>
-            </button>
-          </div>
-        </div>
-      </header>
-    );
-  }
-
   return (
     <header
-      className={`sticky top-0 z-30 border-b border-white/8 bg-[#06070A]/90 backdrop-blur-md ${
+      className={`sticky top-0 z-30 w-full border-b border-white/8 bg-[#06070A]/90 backdrop-blur-md ${
         isNative ? 'pt-10' : ''
       }`}
     >
       {/* Primary Top Bar Contract: Brand — Nav Links — Primary Action */}
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:h-16">
+      <div className="flex h-14 w-full items-center justify-between gap-8 px-4 sm:px-6 lg:h-16">
         <button
           type="button"
           onClick={() => onSelectTab('home')}
@@ -222,8 +227,8 @@ export function HeaderBar({
       </div>
 
       {/* Workspace Control Strip: Playlist Switcher + Unclipped Master Search + Sources + App Menu */}
-      <div className="border-t border-white/6 bg-[#0B0D13]">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap sm:gap-3 sm:px-6">
+      <div className="w-full border-t border-white/6 bg-[#0B0D13]">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap sm:gap-3 sm:px-6">
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
             {playlists.length > 1 ? (
               <div className="relative inline-flex w-full sm:w-auto items-center">
@@ -257,7 +262,7 @@ export function HeaderBar({
               type="button"
               onClick={onOpenSearch}
               aria-label="Master Search across Live TV, Movies, TV Shows, and Categories"
-              className="order-3 w-full sm:order-2 sm:w-auto sm:flex-1 sm:max-w-md min-w-0 inline-flex min-h-[40px] items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#131620] px-3.5 text-sm font-medium text-slate-300 transition-colors hover:border-blue-500/40 hover:bg-[#191D2A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="order-3 w-full sm:order-2 sm:w-auto sm:flex-1 sm:max-w-md md:max-w-xl min-w-0 inline-flex min-h-[40px] items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#131620] px-3.5 text-sm font-medium text-slate-300 transition-colors hover:border-blue-500/40 hover:bg-[#191D2A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <span className="flex min-w-0 flex-1 items-center gap-2.5">
                 <Search className="h-4 w-4 text-blue-400 shrink-0" />

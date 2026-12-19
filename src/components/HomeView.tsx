@@ -267,8 +267,8 @@ export function HomeView({
             <div className="absolute inset-0 bg-gradient-to-t from-[#06070A] via-[#06070A]/55 to-black/35" />
             <div className="absolute inset-0 bg-gradient-to-r from-[#06070A]/90 via-[#06070A]/35 to-transparent" />
 
-            <div className="relative mx-auto flex min-h-[360px] sm:min-h-[440px] lg:min-h-[500px] max-w-7xl flex-col justify-end px-4 py-8 sm:px-6">
-              <div className="max-w-xl space-y-3">
+            <div className="relative flex min-h-[360px] sm:min-h-[440px] lg:min-h-[500px] w-full flex-col justify-end px-4 py-8 sm:px-6 lg:px-8">
+              <div className="max-w-2xl space-y-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-300">
                   <span className="rounded bg-rose-600 px-2 py-0.5 text-[11px] uppercase tracking-wider text-white">
                     {currentFeatured.typeLabel}
@@ -311,7 +311,7 @@ export function HomeView({
           </div>
         </section>
 
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-9">
+        <div className="w-full px-4 sm:px-6 lg:px-8 space-y-9">
           {/* Continue Watching Carousel */}
           {settings.showContinueWatching && continueAll.length > 0 && (
             <section className="space-y-3">
@@ -501,9 +501,9 @@ export function HomeView({
 
   if (interfaceLayout === 'tivimate_grid') {
     return (
-      <div className="mx-auto max-w-7xl px-4 pt-4 pb-24 sm:px-6 md:pb-12 space-y-6">
+      <div className="w-full px-4 pt-4 pb-24 sm:px-6 lg:px-8 md:pb-12 space-y-6">
         {/* Top TV Grid Quick Actions */}
-        <section aria-label="TV Hub Quick Launch" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <section aria-label="TV Hub Quick Launch" className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
           {(
             [
               {
@@ -541,6 +541,7 @@ export function HomeView({
             <button
               key={tile.label}
               type="button"
+              tabIndex={0}
               onClick={tile.onClick}
               className="rounded-xl border border-white/12 bg-[#0F141F] p-4 text-left transition-all hover:border-sky-400 hover:bg-[#161E2F] focus:outline-none focus:ring-2 focus:ring-sky-400"
             >
@@ -561,6 +562,7 @@ export function HomeView({
                 <button
                   key={fav.id}
                   type="button"
+                  tabIndex={0}
                   onClick={() => handleOpenMedia(fav)}
                   className="flex items-center gap-3 rounded-xl border border-amber-500/30 bg-[#10141E] p-3 text-left transition-colors hover:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
                 >
@@ -597,6 +599,7 @@ export function HomeView({
               <button
                 key={ch.id}
                 type="button"
+                tabIndex={0}
                 onClick={() => onPlayMedia(ch)}
                 className="w-full flex items-center gap-3 sm:gap-4 px-4 py-3 text-left transition-colors hover:bg-[#151D2E] focus:bg-[#151D2E] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-sky-400"
               >
@@ -637,6 +640,7 @@ export function HomeView({
                 <button
                   key={cat.id}
                   type="button"
+                  tabIndex={0}
                   onClick={() => onNavigateTab(targetTab, cat.id)}
                   className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F131D] px-4 py-3 text-left transition-colors hover:border-sky-400 hover:bg-[#171E2E] focus:outline-none focus:ring-2 focus:ring-sky-400"
                 >
@@ -654,7 +658,7 @@ export function HomeView({
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-4 pt-4 pb-24 sm:px-6 md:pb-12 space-y-8">
+    <div className="w-full px-4 pt-4 pb-24 sm:px-6 lg:px-8 md:pb-12 space-y-8">
       {/* Section Filter Strip */}
       <div className="flex items-center justify-between gap-4 overflow-x-auto no-scrollbar pb-1">
         <div className="flex items-center gap-2.5">

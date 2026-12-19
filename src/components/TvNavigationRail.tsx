@@ -41,21 +41,22 @@ export function TvNavigationRail({
   return (
     <aside
       aria-label="TV Vertical Navigation Rail"
-      className="w-16 sm:w-20 lg:w-56 shrink-0 border-r border-white/10 bg-[#080A10] flex flex-col justify-between sticky top-0 h-screen z-30 select-none"
+      className="w-[220px] shrink-0 border-r border-white/10 bg-[#080A10] flex flex-col justify-between sticky top-0 h-screen z-30 select-none"
     >
-      <div className="p-2 lg:p-3 space-y-5 overflow-y-auto">
+      <div className="p-3.5 space-y-5 overflow-y-auto">
         {/* Brand */}
         <button
           type="button"
+          tabIndex={0}
           onClick={() => onSelectTab('home')}
-          className="w-full flex items-center justify-center lg:justify-start gap-2.5 rounded-xl p-2 text-left hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-sky-400"
+          className="w-full flex items-center justify-start gap-2.5 rounded-xl p-2 text-left transition-all hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-sky-400 focus:shadow-[0_0_18px_rgba(56,189,248,0.55)]"
         >
           <img
             src="./icon.png"
             alt="iMStream"
             className="h-9 w-9 shrink-0 rounded-xl object-cover border border-orange-500/35 shadow-md"
           />
-          <div className="hidden lg:block min-w-0">
+          <div className="min-w-0">
             <p className="font-display text-lg font-bold tracking-tight text-white leading-none">
               iM<span className="text-sky-400">Stream</span>
             </p>
@@ -74,16 +75,17 @@ export function TvNavigationRail({
               <button
                 key={item.id}
                 type="button"
+                tabIndex={0}
                 onClick={() => onSelectTab(item.id)}
                 title={item.label}
-                className={`w-full min-h-[46px] flex items-center justify-center lg:justify-start gap-3 rounded-xl px-2.5 lg:px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-sky-400 ${
+                className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-sky-400 focus:shadow-[0_0_18px_rgba(56,189,248,0.55)] ${
                   active
-                    ? 'bg-sky-500 text-slate-950 shadow-lg shadow-sky-500/20'
+                    ? 'bg-sky-500 text-slate-950 shadow-lg shadow-sky-500/25'
                     : 'text-slate-300 hover:bg-white/8 hover:text-white'
                 }`}
               >
                 <Icon className="h-5 w-5 shrink-0" />
-                <span className="hidden lg:inline truncate">{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
@@ -91,49 +93,53 @@ export function TvNavigationRail({
       </div>
 
       {/* Bottom Rail Actions */}
-      <div className="border-t border-white/10 p-2 lg:p-3 space-y-1.5">
+      <div className="border-t border-white/10 p-3 space-y-1.5">
         <button
           type="button"
+          tabIndex={0}
           onClick={onOpenSearch}
           title="Search"
-          className="w-full min-h-[44px] flex items-center justify-center lg:justify-start gap-3 rounded-xl px-2.5 lg:px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400 focus:shadow-[0_0_18px_rgba(56,189,248,0.55)]"
         >
           <Search className="h-4 w-4 shrink-0 text-sky-400" />
-          <span className="hidden lg:inline">Search</span>
+          <span className="truncate">Search</span>
         </button>
 
         <button
           type="button"
+          tabIndex={0}
           onClick={() => onOpenConnectModal('xtream')}
           title="Add Source"
-          className="w-full min-h-[44px] flex items-center justify-center lg:justify-start gap-3 rounded-xl px-2.5 lg:px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400 focus:shadow-[0_0_18px_rgba(56,189,248,0.55)]"
         >
           <Plus className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span className="hidden lg:inline">Add Source</span>
+          <span className="truncate">Add Source</span>
         </button>
 
         <button
           type="button"
+          tabIndex={0}
           onClick={() => onOpenConnectModal('manage')}
           title="Manage Sources"
-          className="w-full min-h-[44px] flex items-center justify-center lg:justify-start gap-3 rounded-xl px-2.5 lg:px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400 focus:shadow-[0_0_18px_rgba(56,189,248,0.55)]"
         >
           <SlidersHorizontal className="h-4 w-4 shrink-0 text-slate-300" />
-          <span className="hidden lg:inline">Sources</span>
+          <span className="truncate">Sources</span>
         </button>
 
         <button
           type="button"
+          tabIndex={0}
           onClick={onOpenSettings}
           title="Settings"
-          className={`w-full min-h-[44px] flex items-center justify-center lg:justify-start gap-3 rounded-xl px-2.5 lg:px-3.5 py-2 text-xs sm:text-sm font-medium transition-all focus:outline-none focus:ring-2 focus:ring-sky-400 ${
+          className={`w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium transition-all focus:outline-none focus:ring-2 focus:ring-sky-400 focus:shadow-[0_0_18px_rgba(56,189,248,0.55)] ${
             settingsOpen
               ? 'bg-sky-500/20 text-sky-300 border border-sky-400/50'
               : 'text-slate-300 hover:bg-white/8 hover:text-white'
           }`}
         >
           <Settings className="h-4 w-4 shrink-0" />
-          <span className="hidden lg:inline">Settings</span>
+          <span className="truncate">Settings</span>
         </button>
       </div>
     </aside>

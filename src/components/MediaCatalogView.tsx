@@ -277,7 +277,7 @@ export function MediaCatalogView({
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-3 pt-4 pb-24 sm:px-6 md:pb-12">
+    <div className="w-full px-3 pt-4 pb-24 sm:px-6 lg:px-8 md:pb-12">
       {pinToast && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-400/35 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
           {pinToast}
@@ -388,6 +388,7 @@ export function MediaCatalogView({
           <div className="flex flex-col gap-1.5 max-h-[calc(100vh-220px)] overflow-y-auto pr-0.5">
             <button
               type="button"
+              tabIndex={0}
               onClick={() => onSelectCategoryId('all')}
               className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
                 effectiveCategoryId === 'all'
@@ -409,6 +410,7 @@ export function MediaCatalogView({
 
             <button
               type="button"
+              tabIndex={0}
               onClick={() => onSelectCategoryId('favorites')}
               className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
                 effectiveCategoryId === 'favorites'
@@ -437,6 +439,7 @@ export function MediaCatalogView({
                 <button
                   key={cat.id}
                   type="button"
+                  tabIndex={0}
                   onClick={() => onSelectCategoryId(cat.id)}
                   className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium transition-colors ${
                     active
@@ -596,6 +599,7 @@ export function MediaCatalogView({
                       >
                         <button
                           type="button"
+                          tabIndex={0}
                           onPointerDown={() => handleCardPointerDown(item)}
                           onPointerUp={cancelLongPress}
                           onPointerLeave={cancelLongPress}
@@ -661,7 +665,7 @@ export function MediaCatalogView({
                 </div>
               ) : (
               /* Live Channel List / Cards */
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5 sm:gap-3">
+              <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2.5 sm:gap-3">
                 {displayedItems.map((item) => {
                   const isFav = favorites.has(item.id);
                   return (
@@ -675,12 +679,13 @@ export function MediaCatalogView({
                     >
                       <button
                         type="button"
+                        tabIndex={0}
                         onPointerDown={() => handleCardPointerDown(item)}
                         onPointerUp={cancelLongPress}
                         onPointerLeave={cancelLongPress}
                         onPointerCancel={cancelLongPress}
                         onClick={() => handleItemAction(item)}
-                        className="flex flex-1 min-w-0 items-center gap-3 text-left"
+                        className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-400"
                       >
                         {settings.showChannelNumbers && item.channelNumber !== undefined && (
                           <span className="hidden sm:inline font-mono text-xs font-medium text-slate-500 tabular-nums w-7 text-right shrink-0">
@@ -738,7 +743,7 @@ export function MediaCatalogView({
               )
             ) : (
               /* Poster Grid for Movies & Series */
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 sm:gap-4">
                 {displayedItems.map((item) => {
                   const isFav = favorites.has(item.id);
                   return (
@@ -752,12 +757,13 @@ export function MediaCatalogView({
                     >
                       <button
                         type="button"
+                        tabIndex={0}
                         onPointerDown={() => handleCardPointerDown(item)}
                         onPointerUp={cancelLongPress}
                         onPointerLeave={cancelLongPress}
                         onPointerCancel={cancelLongPress}
                         onClick={() => handleItemAction(item)}
-                        className="relative aspect-[3/4] w-full text-left overflow-hidden"
+                        className="relative aspect-[3/4] w-full text-left overflow-hidden rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-400"
                       >
                         <MediaArtwork
                           src={item.poster || item.logo || item.backdrop}
@@ -803,6 +809,7 @@ export function MediaCatalogView({
               <div ref={sentinelRef} className="mt-8 flex justify-center">
                 <button
                   type="button"
+                  tabIndex={0}
                   onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
                   className="min-h-[44px] rounded-xl border border-white/10 bg-[#121621] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:border-blue-500/40 hover:bg-[#191F2E]"
                 >

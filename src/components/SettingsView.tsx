@@ -84,6 +84,8 @@ interface SettingsViewProps {
   onCheckForUpdates: () => void;
   licenseStatus: LicenseStatus;
   onOpenUpgradeGate: () => void;
+  activeEffectiveLayout?: AppInterfaceLayout;
+  onExplicitLayoutSelect?: (layout: AppInterfaceLayout) => void;
 }
 
 function ToggleRow({
@@ -143,6 +145,8 @@ export function SettingsView({
   onCheckForUpdates,
   licenseStatus,
   onOpenUpgradeGate,
+  activeEffectiveLayout,
+  onExplicitLayoutSelect,
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -417,7 +421,7 @@ export function SettingsView({
 
   return (
     <div
-      className={`mx-auto max-w-4xl px-4 pt-5 sm:px-6 space-y-6 ${
+      className={`w-full max-w-4xl md:max-w-none mx-auto px-4 pt-5 sm:px-6 space-y-6 ${
         isNative ? 'pb-36' : 'pb-28 md:pb-14'
       }`}
     >
@@ -750,17 +754,21 @@ export function SettingsView({
                   },
                 ] as const
               ).map((opt) => {
-                const active = (settings.interfaceLayout || 'modern_glass') === opt.id;
+                const currentSelected = activeEffectiveLayout || settings.interfaceLayout || 'modern_glass';
+                const active = currentSelected === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
+                    tabIndex={0}
                     onClick={() => {
                       try {
                         localStorage.setItem('imstream_interface_layout', opt.id);
+                        localStorage.setItem('imstream_layout_explicit', 'true');
                       } catch {
                         // Ignore quota error
                       }
+                      onExplicitLayoutSelect?.(opt.id);
                       onUpdateSettings({ ...settings, interfaceLayout: opt.id });
                     }}
                     className={`rounded-2xl border p-3.5 text-left transition-all focus:outline-none focus:ring-2 focus:ring-blue-400 ${

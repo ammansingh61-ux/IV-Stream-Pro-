@@ -174,6 +174,17 @@ function writeJsonSafe(key: string, value: unknown): void {
   }
 }
 
+function detectIsTvOrWideScreen(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  return (
+    window.innerWidth >= 900 ||
+    ua.includes('AFT') ||
+    ua.includes('BRAVIA') ||
+    ua.includes('Android TV')
+  );
+}
+
 export default function App() {
   const [playlists, setPlaylists] = useState<PlaylistProfile[]>(() => {
     const saved = readJson<PlaylistProfile[]>(STORAGE_KEYS.playlists, []);
@@ -217,7 +228,37 @@ export default function App() {
     };
   });
 
-  const interfaceLayout: AppInterfaceLayout = settings.interfaceLayout || 'modern_glass';
+  const [layoutExplicit, setLayoutExplicit] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('imstream_layout_explicit') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [isTvScreen, setIsTvScreen] = useState<boolean>(() => detectIsTvOrWideScreen());
+
+  useEffect(() => {
+    const handleViewportChange = () => {
+      setIsTvScreen(detectIsTvOrWideScreen());
+    };
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('orientationchange', handleViewportChange);
+    return () => {
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('orientationchange', handleViewportChange);
+    };
+  }, []);
+
+  const userExplicitMobile =
+    layoutExplicit && (settings.interfaceLayout || 'modern_glass') === 'modern_glass';
+  const isAutoTvMode = isTvScreen && !userExplicitMobile;
+  const showTvSidebar =
+    (settings.interfaceLayout || 'modern_glass') === 'tivimate_grid' || isAutoTvMode;
+  const interfaceLayout: AppInterfaceLayout =
+    isTvScreen && !layoutExplicit
+      ? 'tivimate_grid'
+      : settings.interfaceLayout || 'modern_glass';
 
   const [modificationsMap, setModificationsMap] = useState<
     Record<string, PlaylistModification>
@@ -1843,14 +1884,16 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen app-shell ${
+      className={`min-h-screen w-full app-shell ${
         interfaceLayout === 'tivimate_grid' ? 'layout-tivimate' : ''
-      } ${playingState ? 'bg-transparent' : 'bg-[#06070A]'} text-slate-100`}
+      } ${isAutoTvMode ? 'tv-widescreen' : ''} ${
+        playingState ? 'bg-transparent' : 'bg-[#06070A]'
+      } text-slate-100`}
     >
       {syncStatus && (
         <div className="fixed top-10 left-4 right-4 z-[9999] pointer-events-auto">
           {syncStatus.error ? (
-            <div className="mx-auto max-w-lg rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
+            <div className="mx-auto w-full md:max-w-3xl rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -1879,7 +1922,7 @@ export default function App() {
               </div>
             </div>
           ) : syncStatus.completed ? (
-            <div className="mx-auto max-w-lg rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
+            <div className="mx-auto w-full md:max-w-3xl rounded-2xl border border-emerald-500/40 bg-[#0C1714]/95 px-4 py-2.5 text-xs text-emerald-200 shadow-2xl backdrop-blur-md space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -1904,7 +1947,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-lg rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-3 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
+            <div className="mx-auto w-full md:max-w-3xl rounded-2xl border border-blue-500/35 bg-[#0D1320]/95 px-4 py-3 text-xs text-blue-100 shadow-2xl backdrop-blur-md space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <Loader2 className="h-4 w-4 animate-spin shrink-0 text-blue-400" />
@@ -1933,11 +1976,11 @@ export default function App() {
 
       {/* Main app layout wrapper - hidden while Video Player is active so nothing bleeds through */}
       <div
-        className={`app-layout-wrapper ${playingState ? 'hidden' : ''} ${
-          interfaceLayout === 'tivimate_grid' ? 'flex min-h-screen' : ''
+        className={`app-layout-wrapper w-full ${playingState ? 'hidden' : ''} ${
+          showTvSidebar ? 'flex min-h-screen w-full' : ''
         }`}
       >
-        {interfaceLayout === 'tivimate_grid' && (
+        {showTvSidebar && (
           <TvNavigationRail
             activeTab={activeTab}
             settingsOpen={settingsOpen}
@@ -1949,7 +1992,7 @@ export default function App() {
           />
         )}
 
-        <div className={interfaceLayout === 'tivimate_grid' ? 'flex-1 min-w-0 flex flex-col' : ''}>
+        <div className={showTvSidebar ? 'flex-1 min-w-0 flex flex-col w-full' : 'w-full'}>
           <HeaderBar
             activeTab={activeTab}
             onSelectTab={(tab) => handleNavigateTab(tab)}
@@ -1963,9 +2006,10 @@ export default function App() {
             onOpenSearch={() => setSearchOpen(true)}
             onOpenSettings={() => setAppMenuOpen(true)}
             interfaceLayout={interfaceLayout}
+            hasLeftSidebar={showTvSidebar}
           />
 
-          <main className={Capacitor.isNativePlatform() ? 'pb-32' : undefined}>
+          <main className={`w-full ${Capacitor.isNativePlatform() ? 'pb-32' : ''}`}>
             {settingsOpen ? (
               <SettingsView
                 settings={settings}
@@ -1988,6 +2032,8 @@ export default function App() {
                 onCheckForUpdates={() => void handleCheckForUpdates(true)}
                 licenseStatus={licenseStatus}
                 onOpenUpgradeGate={() => setUpgradeModalOpen(true)}
+                activeEffectiveLayout={interfaceLayout}
+                onExplicitLayoutSelect={() => setLayoutExplicit(true)}
               />
             ) : activeTab === 'home' ? (
               <HomeView
@@ -2039,7 +2085,7 @@ export default function App() {
             )}
           </main>
 
-          {interfaceLayout !== 'tivimate_grid' && (
+          {!showTvSidebar && (
             <MobileBottomNav
               activeTab={activeTab}
               onSelectTab={(tab) => handleNavigateTab(tab)}
@@ -2174,7 +2220,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4 w-full max-w-md flex justify-center"
+          className="fixed bottom-24 sm:bottom-8 left-1/2 -translate-x-1/2 z-[10000] pointer-events-none px-4 w-full max-w-md md:max-w-2xl flex justify-center"
         >
           <div
             className={`inline-flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-semibold shadow-2xl backdrop-blur-md ${

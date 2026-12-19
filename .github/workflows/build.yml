@@ -182,27 +182,13 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > android/app/imstream-release.jks
-          python3 -c '
-          g = open("android/app/build.gradle").read()
-          sign = """android {
-              signingConfigs {
-                  release {
-                      storeFile file("imstream-release.jks")
-                      storePassword System.getenv("KEYSTORE_PASSWORD")
-                      keyAlias System.getenv("KEY_ALIAS")
-                      keyPassword System.getenv("KEY_PASSWORD")
-                  }
-              }
-              buildTypes {
-                  release {
-                      signingConfig signingConfigs.release"""
-          g = g.replace("android {", sign, 1)
-          g = g.replace("buildTypes {\n        release {", "", 1)
-          open("android/app/build.gradle", "w").write(g)
-          '
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$PWD/app/imstream-release.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           cp app/build/outputs/apk/release/app-release.apk iMStream.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -217,3 +203,4 @@ jobs:
           files: android/iMStream.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+

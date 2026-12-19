@@ -59,6 +59,7 @@ import {
   searchOnlineSubtitles,
   type OnlineSubtitleResult,
 } from '../services/subtitleService';
+import { detectIsTVDevice, detectIsTVOrLandscape } from '../utils/device';
 import { launchExternalVlc } from '../utils/m3uParser';
 import type { AppSettings, EpgListing, MediaItem, PlaylistProfile } from '../types/iptv';
 import { MediaArtwork } from './MediaArtwork';
@@ -624,7 +625,9 @@ export function VideoPlayerModal({
       document.body.classList.remove('player-active');
       if (Capacitor.isNativePlatform()) {
         StatusBar.show().catch(() => {});
-        void ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+        if (!detectIsTVDevice()) {
+          void ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+        }
         try {
           if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
             void NativePlayer.setImmersive({ enabled: false });
@@ -811,7 +814,7 @@ export function VideoPlayerModal({
     if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
     hudTimerRef.current = window.setTimeout(() => {
       setShowHud(false);
-    }, 3500);
+    }, 4000);
   }, []);
 
   // Live EPG clock ticker (updates program progress bar every 30s)
@@ -1783,7 +1786,9 @@ export function VideoPlayerModal({
       try {
         if (NativePlayer && typeof NativePlayer.stop === 'function') void NativePlayer.stop();
         if (NativePlayer && typeof NativePlayer.setImmersive === 'function') void NativePlayer.setImmersive({ enabled: false });
-        ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+        if (!detectIsTVDevice()) {
+          ScreenOrientation.lock({ orientation: 'portrait' }).catch(() => {});
+        }
         StatusBar.show().catch(() => {});
       } catch {}
     } else {
@@ -1866,7 +1871,9 @@ export function VideoPlayerModal({
       await el.requestFullscreen().catch(() => {});
     } else {
       setLandscapeForced(false);
-      await lockNativeOrientation('portrait');
+      if (!detectIsTVDevice()) {
+        await lockNativeOrientation('portrait');
+      }
       if (document.fullscreenElement) {
         await document.exitFullscreen().catch(() => {});
       }
@@ -2525,9 +2532,13 @@ export function VideoPlayerModal({
       }
       if (e.key === 'Escape') {
         stopPlayback();
-      } else if (isLocked) {
         return;
-      } else if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+      }
+      if (isLocked) {
+        return;
+      }
+      revealHud();
+      if (e.key === ' ' || e.key.toLowerCase() === 'k') {
         e.preventDefault();
         togglePlay();
       } else if ((e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') && canSeekVod) {
@@ -2560,6 +2571,7 @@ export function VideoPlayerModal({
     hasPrev,
     isLocked,
     onSwitchChannel,
+    revealHud,
     seekBy,
     stopPlayback,
     subSearchOpen,
@@ -2863,6 +2875,20 @@ export function VideoPlayerModal({
   }, []);
 
   const exitLandscapeFullscreen = useCallback(async () => {
+    if (detectIsTVOrLandscape()) {
+      setIsFullscreen(true);
+      if (Capacitor.isNativePlatform()) {
+        try {
+          if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
+            await NativePlayer.setPortrait({ isPortrait: false });
+          }
+          if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
+            await NativePlayer.setImmersive({ enabled: true });
+          }
+        } catch {}
+      }
+      return;
+    }
     setIsFullscreen(false);
     if (Capacitor.isNativePlatform()) {
       try {
@@ -2956,7 +2982,12 @@ export function VideoPlayerModal({
     };
   }, [enterLandscapeFullscreen, exitLandscapeFullscreen, isFullscreen]);
 
+  const isTvOrLandscape =
+    detectIsTVDevice() ||
+    (typeof window !== 'undefined' && window.innerWidth > window.innerHeight);
+
   const isPortraitLayout =
+    !isTvOrLandscape &&
     !isFullscreen &&
     !landscapeForced &&
     !multiViewOpen &&
@@ -2977,7 +3008,7 @@ export function VideoPlayerModal({
     activeRawUrlRef.current = rawDirectUrl;
     const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
     const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
-    const initPortrait = isPortraitRef.current;
+    const initPortrait = isTvOrLandscape ? false : isPortraitRef.current;
     const boxHeight = initPortrait ? Math.round((screenW * 9) / 16) : screenH;
 
     let cancelled = false;
@@ -3067,24 +3098,25 @@ export function VideoPlayerModal({
     try {
       const screenW = typeof window !== 'undefined' ? window.innerWidth : 1080;
       const screenH = typeof window !== 'undefined' ? window.innerHeight : 1920;
-      const boxHeight = isPortraitLayout ? Math.round((screenW * 9) / 16) : screenH;
+      const targetPortrait = isTvOrLandscape ? false : isPortraitLayout;
+      const boxHeight = targetPortrait ? Math.round((screenW * 9) / 16) : screenH;
       if (NativePlayer && typeof NativePlayer.setPortrait === 'function') {
-        void NativePlayer.setPortrait({ isPortrait: isPortraitLayout });
+        void NativePlayer.setPortrait({ isPortrait: targetPortrait });
       } else if (NativePlayer && typeof NativePlayer.updateLayout === 'function') {
         void NativePlayer.updateLayout({
-          isPortrait: isPortraitLayout,
+          isPortrait: targetPortrait,
           height: boxHeight,
           width: screenW,
         });
       }
       if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
-        void NativePlayer.setImmersive({ enabled: !isPortraitLayout });
+        void NativePlayer.setImmersive({ enabled: !targetPortrait });
       }
       if (NativePlayer && typeof NativePlayer.setResizeMode === 'function') {
         void NativePlayer.setResizeMode({ mode: aspectMode });
       }
     } catch {}
-  }, [aspectMode, isPortraitLayout, multiViewOpen]);
+  }, [aspectMode, isPortraitLayout, isTvOrLandscape, multiViewOpen]);
 
   // Poll Native ExoPlayer position every 1s unless a user seek lock is active
   useEffect(() => {
@@ -4566,8 +4598,61 @@ export function VideoPlayerModal({
 
               <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {canSeekVod && (
+                    <button
+                      type="button"
+                      tabIndex={0}
+                      aria-label="Rewind 10 seconds"
+                      title="Rewind 10s"
+                      onClick={() => {
+                        seekBy(-10);
+                        revealHud();
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 text-xs font-semibold text-white hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>-10s</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
+                    tabIndex={0}
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
+                    title={isPlaying ? 'Pause' : 'Play'}
+                    onClick={() => {
+                      togglePlay();
+                      revealHud();
+                    }}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white"
+                  >
+                    {isPlaying ? (
+                      <Pause className="h-4 w-4 fill-current" />
+                    ) : (
+                      <Play className="h-4 w-4 fill-current ml-0.5" />
+                    )}
+                  </button>
+
+                  {canSeekVod && (
+                    <button
+                      type="button"
+                      tabIndex={0}
+                      aria-label="Forward 10 seconds"
+                      title="Forward 10s"
+                      onClick={() => {
+                        seekBy(10);
+                        revealHud();
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 text-xs font-semibold text-white hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                      <span>+10s</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    tabIndex={0}
                     aria-label="Lock Screen"
                     title="Lock player controls"
                     onClick={() => {
@@ -4579,16 +4664,20 @@ export function VideoPlayerModal({
                         2200
                       );
                     }}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <Lock className="h-4 w-4" />
                   </button>
 
                   <button
                     type="button"
+                    tabIndex={0}
                     aria-label={isMuted ? 'Unmute' : 'Mute'}
-                    onClick={toggleMute}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20"
+                    onClick={() => {
+                      toggleMute();
+                      revealHud();
+                    }}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-slate-200 hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
                   </button>

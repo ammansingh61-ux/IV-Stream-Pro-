@@ -1889,7 +1889,7 @@ export default function App() {
       } text-slate-100`}
     >
       {syncStatus && (
-        <div className="fixed top-10 left-4 right-4 z-[9999] pointer-events-auto">
+        <div className="fixed top-10 inset-x-0 px-4 z-[9999] pointer-events-auto">
           {syncStatus.error ? (
             <div
               className={`w-full rounded-2xl border border-rose-500/40 bg-[#120D12]/95 px-4 py-3 text-xs text-rose-200 shadow-2xl backdrop-blur-md ${

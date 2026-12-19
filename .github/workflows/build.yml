@@ -174,12 +174,36 @@ jobs:
           }
           EOF
           npx cap sync
-      - name: Build Debug APK
+          - name: Build Signed Release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/imstream-release.jks
+          python3 -c '
+          g = open("android/app/build.gradle").read()
+          sign = """android {
+              signingConfigs {
+                  release {
+                      storeFile file("imstream-release.jks")
+                      storePassword System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release"""
+          g = g.replace("android {", sign, 1)
+          g = g.replace("buildTypes {\n        release {", "", 1)
+          open("android/app/build.gradle", "w").write(g)
+          '
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk iMStream.apk
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk iMStream.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

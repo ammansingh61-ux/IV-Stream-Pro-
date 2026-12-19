@@ -122,30 +122,49 @@ button:focus-visible,
 a:focus-visible,
 select:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid #60a5fa;
+  outline: 3px solid #3b82f6;
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.3), 0 0 14px rgba(56, 189, 248, 0.4);
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.3), 0 0 14px rgba(59, 130, 246, 0.45);
 }
 
+html.tv-device button:focus,
+html.tv-device button:focus-visible,
+html.tv-device a:focus,
+html.tv-device a:focus-visible,
+html.tv-device [tabindex]:focus,
+html.tv-device [tabindex]:focus-visible,
 .tv-widescreen button:focus,
 .tv-widescreen button:focus-visible,
 .tv-widescreen a:focus,
 .tv-widescreen a:focus-visible,
-.tv-widescreen input:focus,
-.tv-widescreen select:focus,
 .tv-widescreen [tabindex]:focus,
 .tv-widescreen [tabindex]:focus-visible,
 .layout-tivimate button:focus,
 .layout-tivimate button:focus-visible,
 .layout-tivimate a:focus,
 .layout-tivimate a:focus-visible,
-.layout-tivimate input:focus,
-.layout-tivimate select:focus,
 .layout-tivimate [tabindex]:focus,
 .layout-tivimate [tabindex]:focus-visible {
-  outline: 3px solid #38bdf8 !important;
+  outline: 3px solid #3b82f6 !important;
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.35), 0 0 20px rgba(56, 189, 248, 0.6) !important;
+  transform: scale(1.03);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+  box-shadow: 0 0 0 5px rgba(59, 130, 246, 0.32), 0 0 18px rgba(59, 130, 246, 0.55) !important;
   position: relative;
-  z-index: 10;
+  z-index: 20;
+}
+
+html.tv-device input:focus,
+html.tv-device select:focus,
+.tv-widescreen input:focus,
+.tv-widescreen select:focus,
+.layout-tivimate input:focus,
+.layout-tivimate select:focus {
+  outline: 3px solid #3b82f6 !important;
+  outline-offset: 2px;
+  transform: scale(1.01);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.3), 0 0 16px rgba(59, 130, 246, 0.5) !important;
+  position: relative;
+  z-index: 20;
 }

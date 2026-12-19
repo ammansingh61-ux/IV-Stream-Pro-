@@ -2521,16 +2521,26 @@ export function VideoPlayerModal({
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement ||
         tracksDialogOpen ||
         subSearchOpen
       ) {
-        if (e.key === 'Escape') {
-          setTracksDialogOpen(false);
-          setSubSearchOpen(false);
+        if (e.key === 'Escape' || e.key === 'Backspace') {
+          if (
+            !(
+              e.target instanceof HTMLInputElement ||
+              e.target instanceof HTMLTextAreaElement
+            ) ||
+            e.key === 'Escape'
+          ) {
+            setTracksDialogOpen(false);
+            setSubSearchOpen(false);
+          }
         }
         return;
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.key === 'Backspace') {
+        e.preventDefault();
         stopPlayback();
         return;
       }
@@ -2538,6 +2548,14 @@ export function VideoPlayerModal({
         return;
       }
       revealHud();
+      if (e.key === 'Enter') {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        if (tag !== 'button' && tag !== 'a') {
+          e.preventDefault();
+          togglePlay();
+        }
+        return;
+      }
       if (e.key === ' ' || e.key.toLowerCase() === 'k') {
         e.preventDefault();
         togglePlay();

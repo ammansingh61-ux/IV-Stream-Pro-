@@ -424,7 +424,9 @@ export function SettingsView({
   return (
     <div
       className={`w-full px-4 pt-5 sm:px-6 space-y-6 ${
-        isTvMode ? 'max-w-none' : 'max-w-4xl md:max-w-none mx-auto'
+        isTvMode
+          ? 'max-w-none min-[850px]:px-8 min-[850px]:pt-6 min-[850px]:pb-12'
+          : 'max-w-4xl md:max-w-none mx-auto'
       } ${isNative ? 'pb-36' : 'pb-28 md:pb-14'}`}
     >
       {/* Top Back Header */}

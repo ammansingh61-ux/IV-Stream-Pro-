@@ -352,7 +352,7 @@ export default function App() {
     setLicenseStatus(getLicenseStatus());
   }, []);
 
-  useDpadNavigation(Boolean(playingState));
+  useDpadNavigation(Boolean(playingState), () => backActionRef.current());
 
   useEffect(() => {
     const timer = window.setInterval(() => {

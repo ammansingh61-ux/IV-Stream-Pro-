@@ -503,7 +503,7 @@ export function HomeView({
 
   if (interfaceLayout === 'tivimate_grid') {
     return (
-      <div className={`w-full max-w-none pt-4 pb-24 md:pb-12 space-y-6 ${isTvMode ? 'px-3 min-[850px]:px-6' : 'px-4 sm:px-6 lg:px-8'}`}>
+      <div className={`w-full max-w-none pt-5 pb-24 md:pb-12 space-y-6 ${isTvMode ? 'px-5 min-[850px]:px-8 min-[850px]:pt-6 min-[850px]:pb-10' : 'px-4 sm:px-6 lg:px-8'}`}>
         {/* Top TV Grid Quick Actions */}
         <section
           aria-label="TV Hub Quick Launch"
@@ -603,6 +603,7 @@ export function HomeView({
             <SectionHeading accentWord="EPG" restText="Live Channel Guide" />
             <button
               type="button"
+              tabIndex={0}
               onClick={() => onNavigateTab('live')}
               className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 focus:outline-none focus:ring-2 focus:ring-sky-400"
             >

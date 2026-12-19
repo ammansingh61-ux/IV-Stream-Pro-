@@ -43,7 +43,7 @@ export function TvNavigationRail({
       aria-label="TV Vertical Navigation Rail"
       className="fixed left-0 top-0 bottom-0 h-screen w-[clamp(136px,19vw,220px)] min-[850px]:w-[220px] shrink-0 border-r border-white/10 bg-[#080A10] flex flex-col justify-between z-30 select-none"
     >
-      <div className="p-2.5 min-[850px]:p-3.5 space-y-3.5 overflow-y-auto">
+      <div className="p-2.5 min-[850px]:pt-6 min-[850px]:pl-5 min-[850px]:pr-3.5 space-y-3.5 overflow-y-auto">
         {/* Brand */}
         <button
           type="button"
@@ -105,7 +105,7 @@ export function TvNavigationRail({
       </div>
 
       {/* Bottom Rail Actions */}
-      <div className="border-t border-white/10 p-3 space-y-1.5">
+      <div className="border-t border-white/10 p-3 min-[850px]:pb-6 min-[850px]:pl-5 min-[850px]:pr-3.5 space-y-1.5">
         <button
           type="button"
           tabIndex={0}

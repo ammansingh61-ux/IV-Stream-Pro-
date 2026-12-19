@@ -83,8 +83,6 @@ jobs:
               }
           }
           EOF
-
-          EOF
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
           package com.imstream.mediaplayer;
           import android.content.*;

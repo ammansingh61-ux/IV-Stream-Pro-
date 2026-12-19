@@ -68,6 +68,10 @@ jobs:
                   PackageManager pm = getPackageManager();
                   boolean isTv = pm.hasSystemFeature("amazon.hardware.fire_tv") || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
                   setRequestedOrientation(isTv ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().getSettings().setUseWideViewPort(true);
+                      getBridge().getWebView().getSettings().setLoadWithOverviewMode(true);
+                  }
               }
               @Override public void onUserLeaveHint() {
                   super.onUserLeaveHint();

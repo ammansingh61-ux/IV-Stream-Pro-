@@ -201,8 +201,8 @@ jobs:
                       activePlayerView = pv; pv.setVisibility(View.VISIBLE); pv.setKeepScreenOn(true);
                       if (player == null) {
                           DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setConnectTimeoutMs(5000).setReadTimeoutMs(8000).setAllowCrossProtocolRedirects(true);
-                          DefaultLoadControl lc = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 15000, 250, 500).build();
-                          player = new ExoPlayer.Builder(getContext()).setLoadControl(lc).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
+                          DefaultLoadControl lc = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 15000, 250, 500).setBackBuffer(5000, true).setPrioritizeTimeOverSizeThresholds(true).build();
+                          player = new ExoPlayer.Builder(getContext()).setLoadControl(lc).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build();
                           pv.setPlayer(player);
                           activePlayer = player;
                       }

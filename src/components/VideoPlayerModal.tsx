@@ -3053,24 +3053,68 @@ export function VideoPlayerModal({
       }
     };
 
-    const onScreenOrientationChange = () => {
-      if (screen.orientation?.type?.includes('landscape')) {
-        if (!isFullscreen) void enterLandscapeFullscreen();
-      } else if (screen.orientation?.type?.includes('portrait')) {
-        if (isFullscreen) void exitLandscapeFullscreen();
+    let tiltTimer: number | null = null;
+    let pendingOrientation: 'landscape' | 'portrait' | null = null;
+
+    const handleDeviceMotion = (e: DeviceMotionEvent) => {
+      const acc = e.accelerationIncludingGravity;
+      if (!acc || acc.x === null || acc.y === null) return;
+
+      const absX = Math.abs(acc.x);
+      const absY = Math.abs(acc.y);
+
+      // Ignore when phone is lying flat on a table
+      if (absX < 5 && absY < 5) return;
+
+      const target: 'landscape' | 'portrait' | null =
+        absX > 7.0 && absY < 4.8 ? 'landscape' :
+        absY > 7.0 && absX < 4.8 ? 'portrait' : null;
+
+      if (!target) return;
+
+      // Check actual current screen dimensions so state can never get stuck
+      const currentlyLandscape = window.innerWidth > window.innerHeight;
+      if ((target === 'landscape' && currentlyLandscape) || (target === 'portrait' && !currentlyLandscape)) {
+        pendingOrientation = null;
+        if (tiltTimer) {
+          window.clearTimeout(tiltTimer);
+          tiltTimer = null;
+        }
+        return;
       }
+
+      if (pendingOrientation === target) return;
+      pendingOrientation = target;
+
+      if (tiltTimer) window.clearTimeout(tiltTimer);
+      tiltTimer = window.setTimeout(async () => {
+        pendingOrientation = null;
+        try {
+          if (target === 'landscape') {
+            await ScreenOrientation.lock({ orientation: 'landscape' });
+            void enterLandscapeFullscreen();
+          } else {
+            await ScreenOrientation.lock({ orientation: 'portrait' });
+            void exitLandscapeFullscreen();
+          }
+        } catch {
+          // Ignore on desktop browsers
+        }
+      }, 300);
     };
 
-    if (typeof screen !== 'undefined' && screen.orientation) {
-      screen.orientation.addEventListener('change', onScreenOrientationChange);
+    if (typeof window !== 'undefined' && 'DeviceMotionEvent' in window) {
+      window.addEventListener('devicemotion', handleDeviceMotion);
     }
 
     return () => {
+      if (tiltTimer) window.clearTimeout(tiltTimer);
       if (landscapeTimer) window.clearTimeout(landscapeTimer);
       if (portraitTimer) window.clearTimeout(portraitTimer);
-      if (typeof screen !== 'undefined' && screen.orientation) {
-        screen.orientation.removeEventListener('change', onScreenOrientationChange);
+      if (typeof window !== 'undefined' && 'DeviceMotionEvent' in window) {
+        window.removeEventListener('devicemotion', handleDeviceMotion);
       }
+      void ScreenOrientation.unlock().catch(() => {});
     };
 
   }, [enterLandscapeFullscreen, exitLandscapeFullscreen, isFullscreen]);

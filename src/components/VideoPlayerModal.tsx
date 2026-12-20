@@ -6001,13 +6001,20 @@ export function VideoPlayerModal({
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-4 border-t border-white/10 px-6 py-3.5 bg-[#1E2126]">
+              <div className="flex items-center justify-end gap-3 border-t border-white/10 px-6 py-3.5 bg-[#1E2126]">
                 <button
                   type="button"
                   onClick={() => setTracksDialogOpen(false)}
-                  className="rounded-xl bg-white/10 px-4 py-1.5 text-xs font-bold tracking-wider text-white hover:bg-white/20 uppercase"
+                  className="rounded-xl bg-white/10 px-4 py-1.5 text-xs font-bold tracking-wider text-slate-200 hover:bg-white/20 uppercase"
                 >
-                  Close
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTracksDialogOpen(false)}
+                  className="rounded-xl bg-blue-600 px-5 py-1.5 text-xs font-bold tracking-wider text-white hover:bg-blue-500 uppercase"
+                >
+                  Apply
                 </button>
               </div>
             </div>

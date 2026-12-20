@@ -3055,8 +3055,11 @@ export function VideoPlayerModal({
 
     let tiltTimer: number | null = null;
     let pendingOrientation: 'landscape' | 'portrait' | null = null;
+    let lockCooldownUntil = 0;
 
     const handleDeviceMotion = (e: DeviceMotionEvent) => {
+      if (Date.now() < lockCooldownUntil) return;
+
       const acc = e.accelerationIncludingGravity;
       if (!acc || acc.x === null || acc.y === null) return;
 
@@ -3067,12 +3070,12 @@ export function VideoPlayerModal({
       if (absX < 5 && absY < 5) return;
 
       const target: 'landscape' | 'portrait' | null =
-        absX > 7.0 && absY < 4.8 ? 'landscape' :
-        absY > 7.0 && absX < 4.8 ? 'portrait' : null;
+        absX > 7.5 && absY < 4.2 ? 'landscape' :
+        absY > 7.5 && absX < 4.2 ? 'portrait' : null;
 
       if (!target) return;
 
-      // Check actual current screen dimensions so state can never get stuck
+      // Check actual current screen dimensions
       const currentlyLandscape = window.innerWidth > window.innerHeight;
       if ((target === 'landscape' && currentlyLandscape) || (target === 'portrait' && !currentlyLandscape)) {
         pendingOrientation = null;
@@ -3089,18 +3092,17 @@ export function VideoPlayerModal({
       if (tiltTimer) window.clearTimeout(tiltTimer);
       tiltTimer = window.setTimeout(async () => {
         pendingOrientation = null;
+        lockCooldownUntil = Date.now() + 1200;
         try {
           if (target === 'landscape') {
             await ScreenOrientation.lock({ orientation: 'landscape' });
-            void enterLandscapeFullscreen();
           } else {
             await ScreenOrientation.lock({ orientation: 'portrait' });
-            void exitLandscapeFullscreen();
           }
         } catch {
           // Ignore on desktop browsers
         }
-      }, 300);
+      }, 350);
     };
 
     if (typeof window !== 'undefined' && 'DeviceMotionEvent' in window) {

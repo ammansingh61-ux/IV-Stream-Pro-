@@ -85,9 +85,8 @@ function findBestInDirection(
 
     if (!valid) continue;
 
-    // Prioritize items in the same row/column first, then closest distance
     const isSameBand =
-      (dir === 'ArrowLeft' || dir === 'ArrowRight')
+      dir === 'ArrowLeft' || dir === 'ArrowRight'
         ? Math.abs(dy) < Math.max(curRect.height, r.height) * 0.75
         : Math.abs(dx) < Math.max(curRect.width, r.width) * 0.75;
 
@@ -151,7 +150,6 @@ export function useDpadNavigation(disabled: boolean, onBack?: () => void) {
   useEffect(() => {
     if (disabled) return;
 
-    // Ensure an element is focused automatically when a modal or screen opens
     const ensureFocus = () => {
       const root = getNavigationRoot();
       const active = document.activeElement as HTMLElement | null;
@@ -163,7 +161,8 @@ export function useDpadNavigation(disabled: boolean, onBack?: () => void) {
       }
     };
 
-    const initTimer = window.setTimeout(ensureFocus, 120);
+    const isTv = document.documentElement.classList.contains('tv-device');
+    const initTimer = isTv ? window.setTimeout(ensureFocus, 120) : undefined;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -220,7 +219,7 @@ export function useDpadNavigation(disabled: boolean, onBack?: () => void) {
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      window.clearTimeout(initTimer);
+      if (initTimer !== undefined) window.clearTimeout(initTimer);
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [disabled, onBack]);

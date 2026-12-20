@@ -108,7 +108,7 @@ jobs:
                           wv.setWebViewClient(new BridgeWebViewClient(getBridge()) {
                               @Override public void onPageFinished(WebView view, String url) {
                                   super.onPageFinished(view, url);
-                                  String js = "(function(){document.documentElement.classList.add('tv-device','tv-widescreen');window.dispatchEvent(new Event('resize'));})();";
+                                  String js = "(function(){document.documentElement.classList.add('tv-device','tv-widescreen');var st=document.getElementById('tv-player-fix')||document.createElement('style');st.id='tv-player-fix';st.innerHTML='html.tv-device [data-player-ui=\"true\"]:has([role=\"slider\"]),html.tv-device [role=\"slider\"]{display:none!important;}html.tv-device [data-player-ui=\"true\"] button{min-width:44px;min-height:44px;}';document.head.appendChild(st);window.dispatchEvent(new Event('resize'));})();";
                                   view.evaluateJavascript(js, null);
                               }
                           });

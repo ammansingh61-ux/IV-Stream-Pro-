@@ -2947,7 +2947,7 @@ export function VideoPlayerModal({
     setIsFullscreen(true);
     if (Capacitor.isNativePlatform()) {
       try {
-        await ScreenOrientation.lock({ orientation: 'landscape' });
+        await ScreenOrientation.unlock();
         await StatusBar.hide();
         if (NativePlayer && typeof NativePlayer.setImmersive === 'function') {
           await NativePlayer.setImmersive({ enabled: true });
@@ -3053,10 +3053,6 @@ export function VideoPlayerModal({
       }
     };
 
-    if (typeof window !== 'undefined' && 'DeviceOrientationEvent' in window) {
-      window.addEventListener('deviceorientation', handleOrientationChange, true);
-    }
-
     const onScreenOrientationChange = () => {
       if (screen.orientation?.type?.includes('landscape')) {
         if (!isFullscreen) void enterLandscapeFullscreen();
@@ -3072,13 +3068,11 @@ export function VideoPlayerModal({
     return () => {
       if (landscapeTimer) window.clearTimeout(landscapeTimer);
       if (portraitTimer) window.clearTimeout(portraitTimer);
-      if (typeof window !== 'undefined' && 'DeviceOrientationEvent' in window) {
-        window.removeEventListener('deviceorientation', handleOrientationChange, true);
-      }
       if (typeof screen !== 'undefined' && screen.orientation) {
         screen.orientation.removeEventListener('change', onScreenOrientationChange);
       }
     };
+
   }, [enterLandscapeFullscreen, exitLandscapeFullscreen, isFullscreen]);
 
   const isTvOrLandscape =

@@ -1,18 +1,13 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
-export const GITHUB_WEB_COMMIT_URL =
-  'https://api.github.com/repos/ammansingh61-ux/IV-Stream-Pro-/commits/gh-pages';
+export const LIVE_PAGES_BASE_URL = 'https://github.io';
+export const LIVE_VERSION_JSON_URL = `${LIVE_PAGES_BASE_URL}/version.json`;
 export const WEB_SHA_STORAGE_KEY = 'imstream_web_sha';
-const GITHUB_REQUEST_HEADERS = {
-  Accept: 'application/vnd.github+json',
-  'User-Agent': 'iMStream-App',
-};
 
 interface NativePlayerUpdaterPlugin {
   installUpdate: (options: { url: string }) => Promise<void>;
 }
 
-// Kept intact so existing NativePlayer Capacitor plugin bridge remains registered.
 export const NativePlayerUpdater = registerPlugin<NativePlayerUpdaterPlugin>('NativePlayer');
 
 export interface AppReleaseUpdate {
@@ -29,52 +24,47 @@ export type UpdateCheckResult =
   | { status: 'update-available'; update: AppReleaseUpdate }
   | { status: 'up-to-date'; latestVersion: string; message: string };
 
-interface GitHubCommitResponse {
+interface LiveVersionPayload {
   sha?: string;
-  html_url?: string;
-  commit?: {
-    message?: string;
-    author?: { date?: string };
-    committer?: { date?: string };
-  };
+  build?: string;
+  message?: string;
+  publishedAt?: string;
 }
 
 export function stripLeadingV(version: string): string {
   return version.trim().replace(/^v+/i, '');
 }
 
-async function fetchLatestWebCommit(): Promise<GitHubCommitResponse | null> {
+async function fetchLiveVersionInfo(): Promise<LiveVersionPayload | null> {
+  const url = `${LIVE_VERSION_JSON_URL}?t=${Date.now()}`;
+
   if (Capacitor.isNativePlatform()) {
     try {
       const nativeRes = await CapacitorHttp.get({
-        url: GITHUB_WEB_COMMIT_URL,
+        url,
         connectTimeout: 12000,
         readTimeout: 12000,
-        headers: GITHUB_REQUEST_HEADERS,
+        headers: { 'Cache-Control': 'no-cache' },
       });
-      if (nativeRes.status >= 400) {
-        throw new Error(`GitHub API HTTP ${nativeRes.status}`);
-      }
-      const parsed =
-        typeof nativeRes.data === 'string'
-          ? (JSON.parse(nativeRes.data) as GitHubCommitResponse)
-          : (nativeRes.data as GitHubCommitResponse);
-      if (parsed && typeof parsed === 'object') {
-        return parsed;
+      if (nativeRes.status >= 200 && nativeRes.status < 300) {
+        const parsed =
+          typeof nativeRes.data === 'string'
+            ? (JSON.parse(nativeRes.data) as LiveVersionPayload)
+            : (nativeRes.data as LiveVersionPayload);
+        if (parsed && typeof parsed === 'object') {
+          return parsed;
+        }
       }
     } catch {
       // Fall through to browser fetch fallback
     }
   }
 
-  const res = await fetch(GITHUB_WEB_COMMIT_URL, {
-    headers: GITHUB_REQUEST_HEADERS,
-    cache: 'no-store',
-  });
+  const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) {
-    throw new Error(`GitHub API HTTP ${res.status}`);
+    throw new Error(`Update check HTTP ${res.status}`);
   }
-  return (await res.json()) as GitHubCommitResponse;
+  return (await res.json()) as LiveVersionPayload;
 }
 
 function getStoredWebSha(): string | null {
@@ -98,7 +88,7 @@ export function saveInstalledWebSha(sha: string): void {
 export async function checkForAppUpdate(
   currentAppVersion: string
 ): Promise<UpdateCheckResult> {
-  const data = await fetchLatestWebCommit();
+  const data = await fetchLiveVersionInfo();
   const latestWebSha = typeof data?.sha === 'string' ? data.sha.trim() : '';
 
   if (!latestWebSha) {
@@ -111,7 +101,6 @@ export async function checkForAppUpdate(
 
   const savedWebSha = getStoredWebSha();
 
-  // First boot: silently register the active build SHA as up to date.
   if (!savedWebSha) {
     saveInstalledWebSha(latestWebSha);
     return {
@@ -129,23 +118,22 @@ export async function checkForAppUpdate(
     };
   }
 
-  const shortSha = latestWebSha.slice(0, 7);
-  const publishedAt =
-    data?.commit?.committer?.date || data?.commit?.author?.date || '';
+  const shortSha = data?.build || latestWebSha.slice(0, 7);
+  const publishedAt = data?.publishedAt || '';
   const commitMessage =
-    typeof data?.commit?.message === 'string' && data.commit.message.trim().length > 0
-      ? data.commit.message.trim()
-      : 'A newer UI update is ready to apply instantly without downloading an APK.';
+    typeof data?.message === 'string' && data.message.trim().length > 0
+      ? data.message.trim()
+      : 'A newer UI update is ready to apply instantly inside the app.';
 
   return {
     status: 'update-available',
     update: {
       version: shortSha,
       tagName: 'gh-pages',
-      titleLabel: `Build ${shortSha}`,
+      titleLabel: `Build #${shortSha}`,
       releaseNotes: commitMessage,
       webSha: latestWebSha,
-      htmlUrl: typeof data?.html_url === 'string' ? data.html_url : '',
+      htmlUrl: LIVE_PAGES_BASE_URL,
       publishedAt,
     },
   };
@@ -166,6 +154,7 @@ export async function applyInstantWebUpdate(webSha: string): Promise<void> {
   }
 
   if (typeof window !== 'undefined') {
-    window.location.reload();
+    const targetUrl = `${LIVE_PAGES_BASE_URL}/?v=${encodeURIComponent(webSha || String(Date.now()))}`;
+    window.location.replace(targetUrl);
   }
 }

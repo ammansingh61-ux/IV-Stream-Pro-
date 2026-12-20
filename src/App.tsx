@@ -415,6 +415,7 @@ export default function App() {
   // Load active playlist media items & categories from IndexedDB cache or starter fallback
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: number | null = null;
     fetchedMovieCatIdsRef.current = new Set();
     setMovieSyncState({
       loading: false,
@@ -426,41 +427,57 @@ export default function App() {
       setItems([]);
       return;
     }
-    Promise.all([
-      loadPlaylistItemsFromCache(activePlaylist.id),
-      loadPlaylistCategoriesFromCache(activePlaylist.id),
-      loadFetchedMovieCategoryIds(activePlaylist.id),
-    ]).then(([cachedItems, cachedCategories, cachedMovieCatIds]) => {
-      if (cancelled) return;
-      setItems(cachedItems);
-      fetchedMovieCatIdsRef.current = new Set(cachedMovieCatIds);
-      const nextCategories =
-        cachedItems.length > 0
-          ? rebuildCategoriesFromItems(cachedItems, cachedCategories)
-          : cachedCategories;
-      if (nextCategories.length > 0) {
-        const categoriesChanged =
-          nextCategories.length !== cachedCategories.length ||
-          nextCategories.some((cat, idx) => {
-            const prev = cachedCategories[idx];
-            return !prev || prev.id !== cat.id || prev.name !== cat.name || prev.count !== cat.count;
-          });
-        if (categoriesChanged) {
-          void savePlaylistCategoriesToCache(activePlaylist.id, nextCategories);
+
+    const hydrateFromCache = (attempt = 0) => {
+      Promise.all([
+        loadPlaylistItemsFromCache(activePlaylist.id),
+        loadPlaylistCategoriesFromCache(activePlaylist.id),
+        loadFetchedMovieCategoryIds(activePlaylist.id),
+      ]).then(([cachedItems, cachedCategories, fetchedCatIds]) => {
+        if (cancelled) return;
+
+        // Retry shortly if Android WebView IndexedDB wasn't mounted yet on first launch
+        if (cachedItems.length === 0 && attempt < 2) {
+          retryTimer = window.setTimeout(() => {
+            if (!cancelled) hydrateFromCache(attempt + 1);
+          }, attempt === 0 ? 500 : 1200);
+          return;
         }
-        setPlaylists((prev) =>
-          prev.map((pl) => {
-            if (pl.id !== activePlaylist.id) return pl;
-            if (pl.categories.length === 0 || pl.categories.length < nextCategories.length) {
-              return { ...pl, categories: nextCategories };
-            }
-            return pl;
-          })
-        );
-      }
-    });
+
+        setItems(cachedItems);
+        fetchedMovieCatIdsRef.current = new Set(fetchedCatIds);
+        const nextCategories =
+          cachedItems.length > 0
+            ? rebuildCategoriesFromItems(cachedItems, cachedCategories)
+            : cachedCategories;
+        if (nextCategories.length > 0) {
+          const categoriesChanged =
+            nextCategories.length !== cachedCategories.length ||
+            nextCategories.some((cat, idx) => {
+              const prev = cachedCategories[idx];
+              return !prev || prev.id !== cat.id || prev.name !== cat.name;
+            });
+          if (categoriesChanged) {
+            void savePlaylistCategoriesToCache(activePlaylist.id, nextCategories);
+          }
+          setPlaylists((prev) =>
+            prev.map((pl) => {
+              if (pl.id !== activePlaylist.id) return pl;
+              if (pl.categories.length === 0 || categoriesChanged) {
+                return { ...pl, categories: nextCategories };
+              }
+              return pl;
+            })
+          );
+        }
+      });
+    };
+
+    hydrateFromCache(0);
+
     return () => {
       cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [activePlaylist.id]);
 

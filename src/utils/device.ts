@@ -4,11 +4,18 @@ export function detectIsTVDevice(): boolean {
   const hasTvUa =
     /AFT|FireTV|TV|BRAVIA|SmartTV|GoogleTV|Tizen|Web0S|Silk|CrKey|Roku|HbbTV|Viera|NetCast/i.test(ua) ||
     (!/Mobile/i.test(ua) && /Android/i.test(ua));
+  if (hasTvUa) return true;
+
+  const hasTouch =
+    typeof window !== 'undefined' &&
+    ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
+  if (hasTouch) return false;
+
   const isTvScreen =
     typeof window !== 'undefined' &&
     ((window.screen && window.screen.width > window.screen.height && window.screen.width >= 1000) ||
       (window.innerWidth >= 700 && window.innerWidth > window.innerHeight));
-  return hasTvUa || isTvScreen;
+  return isTvScreen;
 }
 
 export function detectIsTVOrLandscape(): boolean {

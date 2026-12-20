@@ -117,7 +117,16 @@ jobs:
               }
               @Override public void onUserLeaveHint() {
                   super.onUserLeaveHint();
-                  if (NativePlayerPlugin.isPlayingNow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
+                  if (!isTvDevice() && NativePlayerPlugin.isPlayingNow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
+                  }
+              }
+              @Override public void onStop() {
+                  super.onStop();
+                  if (isTvDevice() && NativePlayerPlugin.activePlayer != null) {
+                      NativePlayerPlugin.activePlayer.pause();
+                      NativePlayerPlugin.isPlayingNow = false;
+                  }
               }
               @Override public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
                   super.onPictureInPictureModeChanged(isInPip, newConfig);
@@ -160,6 +169,7 @@ jobs:
           public class NativePlayerPlugin extends Plugin {
               public static boolean isPlayingNow = false;
               public static PlayerView activePlayerView = null;
+              public static ExoPlayer activePlayer = null;
               public static int lastRequestedHeight = ViewGroup.LayoutParams.MATCH_PARENT;
               private ExoPlayer player; private PlayerView pv;
               private boolean isTvDevice() {
@@ -193,6 +203,7 @@ jobs:
                           DefaultLoadControl lc = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 15000, 250, 500).build();
                           player = new ExoPlayer.Builder(getContext()).setLoadControl(lc).setMediaSourceFactory(new DefaultMediaSourceFactory(hf)).build();
                           pv.setPlayer(player);
+                          activePlayer = player;
                       }
                       player.setMediaItem(MediaItem.fromUri(u)); player.prepare(); player.setPlayWhenReady(true); isPlayingNow = true; c.resolve();
                   });

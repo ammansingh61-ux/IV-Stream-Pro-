@@ -1113,6 +1113,72 @@ export function SettingsView({
               Clear History
             </button>
           </div>
+                      <div className="rounded-3xl border border-white/10 bg-white/5 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-white">Backup &amp; Restore Playlists</p>
+                <p className="text-xs text-slate-400">
+                  Export or restore all playlists, Xtream logins, favorites, and settings
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const data: Record<string, string> = {};
+                    for (let i = 0; i < localStorage.length; i++) {
+                      const key = localStorage.key(i);
+                      if (key) {
+                        const val = localStorage.getItem(key);
+                        if (val !== null) data[key] = val;
+                      }
+                    }
+                    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `imstream-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export</span>
+                </button>
+
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/20">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Restore</span>
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        try {
+                          const parsed = JSON.parse(String(reader.result || '{}'));
+                          if (parsed && typeof parsed === 'object') {
+                            Object.entries(parsed).forEach(([k, v]) => {
+                              if (typeof v === 'string') localStorage.setItem(k, v);
+                            });
+                            window.location.reload();
+                          }
+                        } catch {
+                          alert('Invalid backup file.');
+                        }
+                      };
+                      reader.readAsText(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
         </div>
       )}
 

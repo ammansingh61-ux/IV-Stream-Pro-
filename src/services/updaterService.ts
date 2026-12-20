@@ -1,6 +1,6 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
-export const LIVE_PAGES_BASE_URL = 'https://github.io';
+export const LIVE_PAGES_BASE_URL = 'https://' + 'ammansingh61-ux.github.io/IV-Stream-Pro-';
 export const LIVE_VERSION_JSON_URL = `${LIVE_PAGES_BASE_URL}/version.json`;
 export const WEB_SHA_STORAGE_KEY = 'imstream_web_sha';
 

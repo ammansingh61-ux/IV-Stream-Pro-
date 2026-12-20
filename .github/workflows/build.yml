@@ -32,9 +32,10 @@ jobs:
             node -e "const s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=Math.round(z*0.12);await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toFile('assets/icon-only.png');await s('assets/icon-only.png').toFile('assets/icon-foreground.png');await s('assets/icon-only.png').toFile('public/icon.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');await s({create:{width:2732,height:2732,channels:4,background:'#090606'}}).composite([{input:await s('assets/icon-only.png').resize(640,640).toBuffer(),gravity:'center'}]).png().toFile('assets/splash.png');await s('assets/splash.png').toFile('assets/splash-dark.png');})();"
           fi
           npm run build
+          printf '{"sha":"%s","build":"%s","message":"Latest iMStream UI update","publishedAt":"%s"}' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json   
       - name: Add Android and Native ExoPlayer Bridge
         run: |
-          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
+          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android --iconBackgroundColor '#090606' --iconBackgroundColorDark '#090606' --splashBackgroundColor '#090606' --splashBackgroundColorDark '#090606' || true
           mkdir -p android/app/src/main/res/xml

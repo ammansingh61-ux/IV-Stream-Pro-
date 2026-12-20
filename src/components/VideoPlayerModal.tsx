@@ -2974,7 +2974,7 @@ export function VideoPlayerModal({
   }, []);
 
   const exitLandscapeFullscreen = useCallback(async () => {
-    if (detectIsTVOrLandscape()) {
+    if (detectIsTVDevice()) {
       setIsFullscreen(true);
       if (Capacitor.isNativePlatform()) {
         try {

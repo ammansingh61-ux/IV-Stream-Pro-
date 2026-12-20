@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 type Direction = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
 
 const FOCUSABLE_SELECTOR =
-  'button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+  'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [tabindex]:not([tabindex="-1"])';
 
 function isVisibleFocusable(el: HTMLElement): boolean {
   if (
@@ -16,7 +16,10 @@ function isVisibleFocusable(el: HTMLElement): boolean {
   const rect = el.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return false;
   const style = window.getComputedStyle(el);
-  return style.visibility !== 'hidden' && style.display !== 'none';
+  if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') {
+    return false;
+  }
+  return true;
 }
 
 function getNavigationRoot(): HTMLElement {
@@ -62,19 +65,19 @@ function findBestInDirection(
     let primaryDist = 0;
     let secondaryDist = 0;
 
-    if (dir === 'ArrowRight' && dx > 8) {
+    if (dir === 'ArrowRight' && r.left >= curRect.left + 4 && dx > 2) {
       valid = true;
       primaryDist = dx;
       secondaryDist = Math.abs(dy);
-    } else if (dir === 'ArrowLeft' && dx < -8) {
+    } else if (dir === 'ArrowLeft' && r.right <= curRect.right - 4 && dx < -2) {
       valid = true;
       primaryDist = -dx;
       secondaryDist = Math.abs(dy);
-    } else if (dir === 'ArrowDown' && dy > 8) {
+    } else if (dir === 'ArrowDown' && r.top >= curRect.top + 4 && dy > 2) {
       valid = true;
       primaryDist = dy;
       secondaryDist = Math.abs(dx);
-    } else if (dir === 'ArrowUp' && dy < -8) {
+    } else if (dir === 'ArrowUp' && r.bottom <= curRect.bottom - 4 && dy < -2) {
       valid = true;
       primaryDist = -dy;
       secondaryDist = Math.abs(dx);
@@ -82,8 +85,13 @@ function findBestInDirection(
 
     if (!valid) continue;
 
-    // Favor elements aligned closely along the navigation axis
-    const score = primaryDist + secondaryDist * 2.2;
+    // Prioritize items in the same row/column first, then closest distance
+    const isSameBand =
+      (dir === 'ArrowLeft' || dir === 'ArrowRight')
+        ? Math.abs(dy) < Math.max(curRect.height, r.height) * 0.75
+        : Math.abs(dx) < Math.max(curRect.width, r.width) * 0.75;
+
+    const score = primaryDist + secondaryDist * (isSameBand ? 1.2 : 3.5);
     if (score < bestScore) {
       bestScore = score;
       best = el;
@@ -102,7 +110,6 @@ function findNextFocusable(current: HTMLElement | null, dir: Direction): HTMLEle
     return candidates[0];
   }
 
-  // Smooth sidebar <-> main content transitions on TV layout (when no modal is open)
   if (root === document.body) {
     const tvRail = current.closest('aside[aria-label="TV Vertical Navigation Rail"]');
     const inMain = Boolean(current.closest('main, header')) && !tvRail;
@@ -110,9 +117,7 @@ function findNextFocusable(current: HTMLElement | null, dir: Direction): HTMLEle
     if (dir === 'ArrowRight' && tvRail) {
       const contentCandidates = candidates.filter((el) => Boolean(el.closest('main, header')));
       if (contentCandidates.length > 0) {
-        const match = findBestInDirection(current, contentCandidates, dir);
-        if (match) return match;
-        return contentCandidates[0];
+        return findBestInDirection(current, contentCandidates, dir) || contentCandidates[0];
       }
     }
 
@@ -125,9 +130,7 @@ function findNextFocusable(current: HTMLElement | null, dir: Direction): HTMLEle
         Boolean(el.closest('aside[aria-label="TV Vertical Navigation Rail"]'))
       );
       if (sidebarCandidates.length > 0) {
-        const match = findBestInDirection(current, sidebarCandidates, dir);
-        if (match) return match;
-        return sidebarCandidates[0];
+        return findBestInDirection(current, sidebarCandidates, dir) || sidebarCandidates[0];
       }
     }
   }
@@ -138,7 +141,7 @@ function findNextFocusable(current: HTMLElement | null, dir: Direction): HTMLEle
 function focusElement(el: HTMLElement) {
   el.focus({ preventScroll: true });
   try {
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
   } catch {
     el.scrollIntoView();
   }
@@ -148,6 +151,20 @@ export function useDpadNavigation(disabled: boolean, onBack?: () => void) {
   useEffect(() => {
     if (disabled) return;
 
+    // Ensure an element is focused automatically when a modal or screen opens
+    const ensureFocus = () => {
+      const root = getNavigationRoot();
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || !root.contains(active) || !isVisibleFocusable(active)) {
+        const candidates = getCandidates(root);
+        if (candidates.length > 0) {
+          focusElement(candidates[0]);
+        }
+      }
+    };
+
+    const initTimer = window.setTimeout(ensureFocus, 120);
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTextInput =
@@ -156,8 +173,7 @@ export function useDpadNavigation(disabled: boolean, onBack?: () => void) {
         Boolean(target?.isContentEditable);
       const isSelect = target instanceof HTMLSelectElement;
 
-      // Back / Escape support for Fire TV remote
-      if (e.key === 'Escape' || (e.key === 'Backspace' && !isTextInput && !isSelect)) {
+      if (e.key === 'Escape' || e.key === 'GoBack' || (e.key === 'Backspace' && !isTextInput && !isSelect)) {
         if (onBack) {
           e.preventDefault();
           onBack();
@@ -165,10 +181,9 @@ export function useDpadNavigation(disabled: boolean, onBack?: () => void) {
         return;
       }
 
-      // Allow Enter/OK to trigger non-native focusable elements (cards/rows with tabIndex=0)
-      if (e.key === 'Enter' && target && !isTextInput && !isSelect) {
+      if ((e.key === 'Enter' || e.key === ' ') && target && !isTextInput && !isSelect) {
         const tag = target.tagName.toLowerCase();
-        if (tag !== 'button' && tag !== 'a' && target.getAttribute('tabindex') === '0') {
+        if (tag !== 'button' && tag !== 'a') {
           e.preventDefault();
           target.click();
           return;
@@ -192,16 +207,21 @@ export function useDpadNavigation(disabled: boolean, onBack?: () => void) {
         e.key === 'ArrowLeft' ||
         e.key === 'ArrowRight'
       ) {
+        e.preventDefault();
         const active = document.activeElement as HTMLElement | null;
         const next = findNextFocusable(active, e.key);
         if (next) {
-          e.preventDefault();
           focusElement(next);
+        } else {
+          ensureFocus();
         }
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
   }, [disabled, onBack]);
 }

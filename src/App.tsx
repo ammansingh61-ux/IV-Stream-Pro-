@@ -2052,7 +2052,7 @@ export default function App() {
             onSelectTab={(tab) => handleNavigateTab(tab)}
             onOpenSearch={() => setSearchOpen(true)}
             onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
-            onOpenSettings={() => setAppMenuOpen(true)}
+            onOpenSettings={() => { setSettingsInitialSection('overview'); setSettingsOpen(true); }}
           />
         )}
 
@@ -2074,7 +2074,7 @@ export default function App() {
             }}
             onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
             onOpenSearch={() => setSearchOpen(true)}
-            onOpenSettings={() => setAppMenuOpen(true)}
+            onOpenSettings={() => { setSettingsInitialSection('overview'); setSettingsOpen(true); }}
             interfaceLayout={interfaceLayout}
             hasLeftSidebar={showTvSidebar}
           />

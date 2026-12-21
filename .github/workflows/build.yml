@@ -22,7 +22,7 @@ jobs:
       - name: Prepare Icon and Build Web
         run: |
           npm install --legacy-peer-deps
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capgo/capacitor-updater@7 @capacitor/assets sharp --legacy-peer-deps
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets sharp --legacy-peer-deps
           rm -rf assets && mkdir -p assets public
           SRC="icon.png.jpg"
           if [ ! -f "$SRC" ]; then
@@ -36,7 +36,7 @@ jobs:
           (cd dist && zip -r ../bundle.zip .) && mv bundle.zip dist/bundle.zip
       - name: Add Android and Native ExoPlayer Bridge
         run: |
-          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true},"CapacitorUpdater":{"autoUpdate":false}}}' > capacitor.config.json
+          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android --iconBackgroundColor '#090606' --iconBackgroundColorDark '#090606' --splashBackgroundColor '#090606' --splashBackgroundColorDark '#090606' || true
           mkdir -p android/app/src/main/res/xml

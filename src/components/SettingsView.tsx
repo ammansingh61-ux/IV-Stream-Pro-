@@ -429,34 +429,54 @@ export function SettingsView({
           : 'max-w-4xl md:max-w-none mx-auto'
       } ${isNative ? 'pb-36' : 'pb-28 md:pb-14'}`}
     >
-      {/* Top Back Header */}
-      <div className="flex items-center justify-between gap-4 border-b border-white/8 pb-4">
-        <div className="flex items-center gap-3">
+      {/* Sticky Breadcrumb & Exit Header */}
+      <div className="sticky top-0 z-30 -mx-4 mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/95 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={() => (section === 'overview' ? onClose() : setSection('overview'))}
-            aria-label={section === 'overview' ? 'Back to app' : 'Back to settings menu'}
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#12151E] text-white transition-colors hover:bg-[#191E2B]"
+            aria-label={section === 'overview' ? 'Exit Settings' : 'Back to Settings Menu'}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20"
           >
-            <ArrowLeft className="h-5 w-5" />
+            <ArrowLeft className="h-4 w-4" />
+            <span>{section === 'overview' ? 'Exit' : 'Back'}</span>
           </button>
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
-              {sectionTitleMap[section]}
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
+              <span>Settings</span>
+              {section !== 'overview' && (
+                <>
+                  <span>/</span>
+                  <span className="truncate font-semibold text-blue-400">{sectionTitleMap[section]}</span>
+                </>
+              )}
+            </div>
+            <h1 className="truncate font-display text-base font-bold text-white sm:text-lg">
+              {section === 'overview' ? 'All Settings' : sectionTitleMap[section]}
             </h1>
-            <p className="text-xs text-slate-400">
-              Active Playlist: {activePlaylist.name}
-            </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenSourcesModal}
-          className="min-h-[40px] rounded-xl border border-white/10 bg-[#12151E] px-3.5 text-xs font-semibold text-blue-400 hover:border-blue-500/40 whitespace-nowrap"
-        >
-          Manage Sources
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenSourcesModal}
+            className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/15"
+          >
+            Sources
+          </button>
+
+          {section !== 'overview' && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[40px] rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+            >
+              Exit ✕
+            </button>
+          )}
+        </div>
       </div>
 
       {section === 'overview' && (

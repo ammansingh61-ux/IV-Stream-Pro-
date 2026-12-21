@@ -663,9 +663,10 @@ export function SettingsView({
                 >
                   <RefreshCw className={`h-4 w-4 ${checkingForUpdate ? 'animate-spin' : ''}`} />
                   <span>{checkingForUpdate ? 'Checking...' : 'Check for Updates'}</span>
-                </button>
+          </button>
         </div>
-      </section>
+      </div>
+    </section>
       {section === 'general' && (
         <div className="space-y-6">
           {/* Account & License Status */}

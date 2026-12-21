@@ -2573,15 +2573,32 @@ export function VideoPlayerModal({
       if (isLocked) {
         return;
       }
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName?.toLowerCase();
+      const isControlFocused =
+        activeTag === 'button' || activeTag === 'a' || activeTag === 'select' || activeTag === 'input';
+
       revealHud();
+
       if (e.key === 'Enter') {
-        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-        if (tag !== 'button' && tag !== 'a') {
+        if (!isControlFocused) {
           e.preventDefault();
-          togglePlay();
+          const playBtn = document.querySelector<HTMLButtonElement>(
+            '[data-player-ui="true"] button[aria-label*="Play"], [data-player-ui="true"] button[aria-label*="Pause"], [data-player-ui="true"] button'
+          );
+          if (playBtn) {
+            playBtn.focus();
+          } else {
+            togglePlay();
+          }
         }
         return;
       }
+
+      // When a player icon/button is focused on Fire Stick, let Arrow keys move the blue focus box freely
+      if (isControlFocused && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        return;
+      }
+
       if (e.key === ' ' || e.key.toLowerCase() === 'k') {
         e.preventDefault();
         togglePlay();

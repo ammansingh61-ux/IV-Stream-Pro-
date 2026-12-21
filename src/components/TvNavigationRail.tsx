@@ -2,8 +2,6 @@ import {
   Clapperboard,
   Home,
   MonitorPlay,
-  Plus,
-  Search,
   Settings,
   SlidersHorizontal,
   Trophy,
@@ -34,12 +32,12 @@ export function TvNavigationRail({
   settingsOpen,
   activePlaylist,
   onSelectTab,
-  onOpenSearch,
   onOpenConnectModal,
   onOpenSettings,
 }: TvNavigationRailProps) {
   return (
     <aside
+      data-tv-zone="sidebar"
       aria-label="TV Vertical Navigation Rail"
       className="fixed left-0 top-0 bottom-0 h-screen w-[clamp(136px,19vw,220px)] md:w-[220px] shrink-0 border-r border-white/10 bg-[#080A10] flex flex-col justify-between z-30 select-none"
     >
@@ -47,9 +45,10 @@ export function TvNavigationRail({
         {/* Brand */}
         <button
           type="button"
-          tabIndex={0}
+          tabIndex={-1}
+          data-tv-ignore
           onClick={() => onSelectTab('home')}
-          className="w-full flex items-center justify-start gap-2.5 rounded-xl p-2 text-left transition-all hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:shadow-[0_0_18px_rgba(59,130,246,0.6)]"
+          className="w-full flex items-center justify-start gap-2.5 rounded-xl p-2 text-left transition-all hover:bg-white/5 focus:outline-none"
         >
           <img
             src="./icon.png"
@@ -61,7 +60,7 @@ export function TvNavigationRail({
               iM<span className="text-sky-400">Stream</span>
             </p>
             <p className="mt-1 truncate text-[11px] text-slate-400">
-   {activePlaylist?.name || 'No Playlist'}
+              {activePlaylist?.name || 'No Playlist'}
             </p>
           </div>
         </button>
@@ -76,11 +75,12 @@ export function TvNavigationRail({
                 key={item.id}
                 type="button"
                 tabIndex={0}
+                aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
                 title={item.label}
-                className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-blue-500 focus:shadow-[0_0_18px_rgba(59,130,246,0.6)] ${
+                className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none ${
                   active
-                    ? 'bg-sky-500 text-slate-950 shadow-lg shadow-sky-500/25'
+                    ? 'bg-sky-500/20 text-sky-300 border border-sky-400/50'
                     : 'text-slate-300 hover:bg-white/8 hover:text-white'
                 }`}
               >
@@ -94,24 +94,24 @@ export function TvNavigationRail({
 
       {/* Bottom Rail Actions */}
       <div className="border-t border-white/10 p-3 md:pb-6 md:pl-5 md:pr-3.5 space-y-1.5">
-        
         <button
           type="button"
           tabIndex={0}
           onClick={() => onOpenConnectModal('manage')}
           title="Manage Sources"
-          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:shadow-[0_0_18px_rgba(59,130,246,0.6)]"
+          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none"
         >
-          <SlidersHorizontal className="h-4 w-4 shrink-0 text-slate-300" />
+          <SlidersHorizontal className="h-4 w-4 shrink-0" />
           <span className="truncate">Sources</span>
         </button>
 
         <button
           type="button"
           tabIndex={0}
+          aria-current={settingsOpen ? 'page' : undefined}
           onClick={onOpenSettings}
           title="Settings"
-          className={`w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500 focus:shadow-[0_0_18px_rgba(59,130,246,0.6)] ${
+          className={`w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium transition-all focus:outline-none ${
             settingsOpen
               ? 'bg-sky-500/20 text-sky-300 border border-sky-400/50'
               : 'text-slate-300 hover:bg-white/8 hover:text-white'

@@ -2062,6 +2062,7 @@ export default function App() {
         )}
 
         <div
+          data-tv-zone="content"
           className={
             showTvSidebar
               ? 'tv-main-column ml-[clamp(136px,19vw,220px)] w-[calc(100%-clamp(136px,19vw,220px))] md:ml-[220px] md:w-[calc(100%-220px)] max-w-none flex-1 min-w-0 flex flex-col h-screen overflow-y-auto overflow-x-hidden'

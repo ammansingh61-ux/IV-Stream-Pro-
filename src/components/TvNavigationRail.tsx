@@ -66,18 +66,6 @@ export function TvNavigationRail({
           </div>
         </button>
 
-        {/* Primary Add Source action at top */}
-        <button
-          type="button"
-          tabIndex={0}
-          onClick={() => onOpenConnectModal('xtream')}
-          title="Add Source"
-          className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-all hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white focus:shadow-[0_0_18px_rgba(59,130,246,0.75)]"
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span className="truncate">Add Source</span>
-        </button>
-
         {/* Primary TV Tabs */}
         <nav className="space-y-1.5" aria-label="TV Sections">
           {RAIL_TABS.map((item) => {
@@ -106,17 +94,7 @@ export function TvNavigationRail({
 
       {/* Bottom Rail Actions */}
       <div className="border-t border-white/10 p-3 md:pb-6 md:pl-5 md:pr-3.5 space-y-1.5">
-        <button
-          type="button"
-          tabIndex={0}
-          onClick={onOpenSearch}
-          title="Search"
-          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:shadow-[0_0_18px_rgba(59,130,246,0.6)]"
-        >
-          <Search className="h-4 w-4 shrink-0 text-sky-400" />
-          <span className="truncate">Search</span>
-        </button>
-
+        
         <button
           type="button"
           tabIndex={0}

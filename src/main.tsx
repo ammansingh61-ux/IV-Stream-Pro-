@@ -5,14 +5,12 @@ import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { initDiagnostics } from './services/diagnosticService';
 import { detectIsTVDevice } from './utils/device';
 import { initTvSpatialNavigation } from './utils/tvSpatialNav';
-import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import App from './App.tsx';
 import './index.css';
 
 initDiagnostics();
 
 if (Capacitor.isNativePlatform()) {
-    CapacitorUpdater.notifyAppReady().catch(() => {});
   const isTv = detectIsTVDevice();
   if (isTv) {
     StatusBar.hide().catch(() => {});

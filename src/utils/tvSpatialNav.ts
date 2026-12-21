@@ -19,7 +19,6 @@ function isVisible(el: HTMLElement): boolean {
 }
 
 function getFocusableElements(): HTMLElement[] {
-  // If a modal/dialog is open, trap D-pad navigation inside the topmost modal
   const modals = Array.from(
     document.querySelectorAll<HTMLElement>('[role="dialog"], .fixed.inset-0')
   ).filter(isVisible);
@@ -75,7 +74,6 @@ function findNextElement(current: HTMLElement | null, dir: 'up' | 'down' | 'left
 
     if (!inDirection) continue;
 
-    // Heavily favor items aligned on the same row/column
     const score = primary + secondary * 2.5;
     if (score < bestScore) {
       bestScore = score;
@@ -90,23 +88,6 @@ export function initTvSpatialNavigation(): void {
   if (typeof window === 'undefined' || (window as any).__imstreamTvNavInit) return;
   (window as any).__imstreamTvNavInit = true;
   document.documentElement.classList.add('tv-mode');
-
-  const ensureFocus = () => {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active || active === document.body || active === document.documentElement || !isVisible(active)) {
-      const items = getFocusableElements();
-      if (items.length > 0) {
-        items[0].focus({ preventScroll: true });
-      }
-    }
-  };
-
-  setTimeout(ensureFocus, 400);
-
-  const observer = new MutationObserver(() => {
-    setTimeout(ensureFocus, 120);
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
 
   window.addEventListener(
     'keydown',
@@ -131,10 +112,8 @@ export function initTvSpatialNavigation(): void {
         e.stopPropagation();
         const next = findNextElement(active, dir);
         if (next) {
-          next.focus({ preventScroll: true });
-          next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-        } else {
-          ensureFocus();
+          next.focus();
+          next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
         return;
       }
@@ -145,8 +124,6 @@ export function initTvSpatialNavigation(): void {
           e.preventDefault();
           e.stopPropagation();
           active.click();
-        } else {
-          ensureFocus();
         }
       }
     },

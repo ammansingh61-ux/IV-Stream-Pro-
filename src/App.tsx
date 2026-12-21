@@ -860,7 +860,7 @@ export default function App() {
     });
   };
 
-  const handleExportBackup = () => {
+  const handleExportBackup = async () => {
     const payload = {
       exportedAt: new Date().toISOString(),
       playlists,
@@ -869,14 +869,40 @@ export default function App() {
       settings,
       modificationsMap,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
+    const jsonString = JSON.stringify(payload, null, 2);
+    const fileName = `imstream-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const blob = new Blob([jsonString], { type: 'application/json' });
+
+    try {
+      const file = new File([blob], fileName, { type: 'application/json' });
+      if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: 'iMStream Backup',
+          files: [file],
+        });
+        return;
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await navigator.clipboard.writeText(jsonString);
+        alert('Backup JSON copied to clipboard! Paste and save it in a notes or text file.');
+      } catch {
+        alert('Unable to export file on this device.');
+      }
+      return;
+    }
+
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `imstream-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = fileName;
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 

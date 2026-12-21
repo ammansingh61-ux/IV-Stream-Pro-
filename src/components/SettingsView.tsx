@@ -173,6 +173,35 @@ export function SettingsView({
       onRegisterBackHandler(null);
     };
   }, [section, initialSection, onClose, onRegisterBackHandler]);
+    const [copiedDeviceId, setCopiedDeviceId] = useState(false);
+  const deviceId = useMemo(() => {
+    try {
+      const existing = localStorage.getItem('imstream_device_id');
+      if (existing && existing.trim().length > 0) return existing.trim();
+    } catch {
+      // Ignore storage read failure
+    }
+    return 'IM-DEVICE-UNKNOWN';
+  }, []);
+
+  const handleCopyDeviceId = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(deviceId);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = deviceId;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
+      setCopiedDeviceId(true);
+      window.setTimeout(() => setCopiedDeviceId(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
   const [groupFilterQuery, setGroupFilterQuery] = useState('');
   const [channelPickerQuery, setChannelPickerQuery] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
@@ -702,6 +731,29 @@ export function SettingsView({
         </div>
       </div>
     </section>
+           {/* Device ID Card */}
+          <section className="space-y-2.5">
+            <h2 className="px-1 text-sm font-medium text-slate-400">
+              Device ID
+            </h2>
+            <div className="flex items-center justify-between gap-3 rounded-3xl border border-white/10 bg-slate-900/60 px-4 py-3.5">
+              <div className="min-w-0">
+                <p className="truncate font-mono text-sm font-semibold text-white">
+                  {deviceId}
+                </p>
+                <p className="text-xs text-slate-400">
+                  Unique identifier for license activation
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyDeviceId}
+                className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/10 active:scale-[0.98]"
+              >
+                {copiedDeviceId ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          </section>       
   </div>
 )}
 {section === 'general' && (

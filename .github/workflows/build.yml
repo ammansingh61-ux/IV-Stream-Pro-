@@ -393,7 +393,9 @@ jobs:
         with:
           tag_name: latest
           name: iMStream Latest Build
-          files: android/iMStream.apk
+          files: |
+            android/iMStream.apk
+            dist/bundle.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Deploy Live In-App OTA Web Update

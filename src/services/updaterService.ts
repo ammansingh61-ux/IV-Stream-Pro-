@@ -158,7 +158,7 @@ export async function checkForAppUpdate(
 }
 
 export async function applyInstantWebUpdate(webSha: string): Promise<void> {
-  const versionId = webSha ? webSha.slice(0, 12) : `ota-${Date.now()}`;
+  const versionId = `1.0.${Date.now()}`;
   const bundleUrl = `${LIVE_PAGES_BASE_URL}/bundle.zip`;
 
   if (Capacitor.isNativePlatform()) {

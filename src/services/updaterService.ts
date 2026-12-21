@@ -99,23 +99,22 @@ export async function checkForAppUpdate(
       message: 'You are up to date! (Latest version active)',
     };
   }
-    const normalizedApkVer = stripLeadingV(currentAppVersion);
-  const lastApkVerKey = 'imstream_last_apk_version';
-  let lastApkVer: string | null = null;
-  try {
-    lastApkVer = localStorage.getItem(lastApkVerKey);
-  } catch {}
-
-  if (normalizedApkVer && normalizedApkVer !== lastApkVer) {
-    try {
-      localStorage.setItem(lastApkVerKey, normalizedApkVer);
-    } catch {}
-    saveInstalledWebSha(latestWebSha);
-    return {
-      status: 'up-to-date',
-      latestVersion: latestWebSha.slice(0, 7),
-      message: 'You are up to date!',
-    };
+      try {
+    const localRes = await fetch('./version.json', { cache: 'no-store' });
+    if (localRes.ok) {
+      const localData = await localRes.json();
+      const localSha = typeof localData?.sha === 'string' ? localData.sha.trim() : '';
+      if (localSha && localSha === latestWebSha) {
+        saveInstalledWebSha(latestWebSha);
+        return {
+          status: 'up-to-date',
+          latestVersion: latestWebSha.slice(0, 7),
+          message: 'You are up to date! (Latest version active)',
+        };
+      }
+    }
+  } catch {
+    // Ignore local version.json read failure
   }
 
   const savedWebSha = getStoredWebSha();
@@ -160,7 +159,7 @@ export async function checkForAppUpdate(
 
 export async function applyInstantWebUpdate(webSha: string): Promise<void> {
   const versionId = webSha ? webSha.slice(0, 12) : `ota-${Date.now()}`;
-  const bundleUrl = `${LIVE_PAGES_BASE_URL}/bundle.zip?v=${encodeURIComponent(versionId)}`;
+  const bundleUrl = `${LIVE_PAGES_BASE_URL}/bundle.zip`;
 
   if (Capacitor.isNativePlatform()) {
     const bundle = await CapacitorUpdater.download({

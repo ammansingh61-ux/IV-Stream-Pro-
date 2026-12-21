@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
 export const LIVE_PAGES_BASE_URL = 'https://' + 'ammansingh61-ux.github.io/iMStream';
 export const LIVE_VERSION_JSON_URL = `${LIVE_PAGES_BASE_URL}/version.json`;
@@ -158,19 +159,24 @@ export async function checkForAppUpdate(
 }
 
 export async function applyInstantWebUpdate(webSha: string): Promise<void> {
+  const versionId = webSha ? webSha.slice(0, 12) : `ota-${Date.now()}`;
+  const bundleUrl = `${LIVE_PAGES_BASE_URL}/bundle.zip?v=${encodeURIComponent(versionId)}`;
+
+  if (Capacitor.isNativePlatform()) {
+    const bundle = await CapacitorUpdater.download({
+      url: bundleUrl,
+      version: versionId,
+    });
+    if (webSha) {
+      saveInstalledWebSha(webSha);
+    }
+    await CapacitorUpdater.set(bundle);
+    return;
+  }
+
   if (webSha) {
     saveInstalledWebSha(webSha);
   }
-
-  try {
-    if (typeof window !== 'undefined' && 'caches' in window) {
-      const cacheKeys = await window.caches.keys();
-      await Promise.all(cacheKeys.map((key) => window.caches.delete(key)));
-    }
-  } catch {
-    // Continue reload even if cache clearing is unavailable
-  }
-
   if (typeof window !== 'undefined') {
     window.location.reload();
   }

@@ -1,6 +1,4 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
-import { CapacitorUpdater } from '@capgo/capacitor-updater';
-
 export const LIVE_PAGES_BASE_URL = 'https://' + 'ammansingh61-ux.github.io/iMStream';
 export const LIVE_VERSION_JSON_URL = `${LIVE_PAGES_BASE_URL}/version.json`;
 export const WEB_SHA_STORAGE_KEY = 'imstream_web_sha';
@@ -158,38 +156,6 @@ export async function checkForAppUpdate(
 }
 
 export async function applyInstantWebUpdate(webSha: string): Promise<void> {
-  const versionId = `1.0.${Date.now()}`;
-  const releaseBundleUrl =
-        ['https:/', 'github.com', 'ammansingh61-ux', 'iMStream', 'releases', 'latest', 'download', 'bundle.zip'].join('/');
-  const pagesBundleUrl = `${LIVE_PAGES_BASE_URL}/bundle.zip`;
-
-  if (Capacitor.isNativePlatform()) {
-    let bundle;
-    try {
-      bundle = await CapacitorUpdater.download({
-        url: releaseBundleUrl,
-        version: versionId,
-      });
-    } catch {
-      bundle = await CapacitorUpdater.download({
-        url: pagesBundleUrl,
-        version: versionId,
-      });
-    }
-    if (webSha) {
-      saveInstalledWebSha(webSha);
-    }
-    await CapacitorUpdater.set(bundle);
-    return;
-  }
-
-  if (webSha) {
-    saveInstalledWebSha(webSha);
-  }
-  if (typeof window !== 'undefined') {
-    window.location.reload();
-  }
-}
   if (webSha) {
     saveInstalledWebSha(webSha);
   }

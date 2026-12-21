@@ -14,7 +14,7 @@ import type { NavTab, PlaylistProfile } from '../types/iptv';
 interface TvNavigationRailProps {
   activeTab: NavTab;
   settingsOpen: boolean;
-  activePlaylist: PlaylistProfile;
+  activePlaylist: PlaylistProfile | null;
   onSelectTab: (tab: NavTab) => void;
   onOpenSearch: () => void;
   onOpenConnectModal: (tab?: 'xtream' | 'm3u_url' | 'm3u_file' | 'manage') => void;
@@ -61,7 +61,7 @@ export function TvNavigationRail({
               iM<span className="text-sky-400">Stream</span>
             </p>
             <p className="mt-1 truncate text-[11px] text-slate-400">
-              {activePlaylist.name}
+   {activePlaylist?.name || 'No Playlist'}
             </p>
           </div>
         </button>

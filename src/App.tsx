@@ -2078,9 +2078,8 @@ export default function App() {
             onOpenSettings={() => { setSettingsInitialSection('overview'); setSettingsOpen(true); }}
             interfaceLayout={interfaceLayout}
             hasLeftSidebar={showTvSidebar}
-            )}
           />
-
+          )}
           <main className={`w-full ${Capacitor.isNativePlatform() ? 'pb-32' : ''}`}>
             {settingsOpen ? (
               <SettingsView

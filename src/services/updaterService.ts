@@ -98,6 +98,24 @@ export async function checkForAppUpdate(
       message: 'You are up to date! (Latest version active)',
     };
   }
+    const normalizedApkVer = stripLeadingV(currentAppVersion);
+  const lastApkVerKey = 'imstream_last_apk_version';
+  let lastApkVer: string | null = null;
+  try {
+    lastApkVer = localStorage.getItem(lastApkVerKey);
+  } catch {}
+
+  if (normalizedApkVer && normalizedApkVer !== lastApkVer) {
+    try {
+      localStorage.setItem(lastApkVerKey, normalizedApkVer);
+    } catch {}
+    saveInstalledWebSha(latestWebSha);
+    return {
+      status: 'up-to-date',
+      latestVersion: latestWebSha.slice(0, 7),
+      message: 'You are up to date!',
+    };
+  }
 
   const savedWebSha = getStoredWebSha();
 
@@ -154,7 +172,6 @@ export async function applyInstantWebUpdate(webSha: string): Promise<void> {
   }
 
   if (typeof window !== 'undefined') {
-    const targetUrl = `${LIVE_PAGES_BASE_URL}/?v=${encodeURIComponent(webSha || String(Date.now()))}`;
-    window.location.replace(targetUrl);
+    window.location.reload();
   }
 }

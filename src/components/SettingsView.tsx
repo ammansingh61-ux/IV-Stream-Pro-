@@ -152,6 +152,27 @@ export function SettingsView({
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>(initialSection);
+    useEffect(() => {
+    if (!onRegisterBackHandler) return;
+
+    onRegisterBackHandler(() => {
+      if (section !== 'overview') {
+        if (initialSection !== 'overview') {
+          onClose();
+          return true;
+        }
+        setSection('overview');
+        return true;
+      }
+
+      onClose();
+      return true;
+    });
+
+    return () => {
+      onRegisterBackHandler(null);
+    };
+  }, [section, initialSection, onClose, onRegisterBackHandler]);
   const [groupFilterQuery, setGroupFilterQuery] = useState('');
   const [channelPickerQuery, setChannelPickerQuery] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
@@ -208,19 +229,6 @@ export function SettingsView({
       void refreshDiagnosticStats();
     }
   }, [section, refreshDiagnosticStats]);
-
-  useEffect(() => {
-    if (!onRegisterBackHandler) return;
-    onRegisterBackHandler(() => {
-      if (section !== 'overview') {
-        setSection('overview');
-        return true;
-      }
-      return false;
-    });
-    return () => onRegisterBackHandler(null);
-  }, [onRegisterBackHandler, section]);
-
   const handleCopyDiagnosticReport = async () => {
     const report = buildDiagnosticReport({
       platformLabel: isNative ? 'Native Android / Capacitor' : 'Web Browser',
@@ -423,18 +431,25 @@ export function SettingsView({
 
   return (
     <div
-      className={`w-full px-4 pt-5 sm:px-6 space-y-6 ${
+      className={`w-full px-4 pt-0 sm:px-6 space-y-6 ${
         isTvMode
           ? 'max-w-none md:px-8 md:pt-6 md:pb-12'
           : 'max-w-4xl md:max-w-none mx-auto'
       } ${isNative ? 'pb-36' : 'pb-28 md:pb-14'}`}
     >
       {/* Sticky Breadcrumb & Exit Header */}
-      <div className="sticky top-0 z-30 -mx-4 mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/95 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6">
+      <div className="sticky top-0 z-30 -mx-4 mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/95 px-4 pb-3 pt-[calc(env(safe-area-inset-top,24px)+8px)]
+        backdrop-blur-md sm:-mx-6 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
-            onClick={() => (section === 'overview' ? onClose() : setSection('overview'))}
+            onClick={() => {
+  if (section === 'overview' || initialSection !== 'overview') {
+    onClose();
+  } else {
+    setSection('overview');
+  }
+}}
             aria-label={section === 'overview' ? 'Exit Settings' : 'Back to Settings Menu'}
             className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20"
           >

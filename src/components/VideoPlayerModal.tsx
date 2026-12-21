@@ -3087,8 +3087,8 @@ export function VideoPlayerModal({
       if (absX < 5 && absY < 5) return;
 
       const target: 'landscape' | 'portrait' | null =
-        absX > 7.5 && absY < 4.2 ? 'landscape' :
-        absY > 7.5 && absX < 4.2 ? 'portrait' : null;
+        absX > 6.8 && absY < 4.8 ? 'landscape' :
+        absY > 5.2 && absX < 4.5 ? 'portrait' : null;
 
       if (!target) return;
 
@@ -3113,8 +3113,10 @@ export function VideoPlayerModal({
         try {
           if (target === 'landscape') {
             await ScreenOrientation.lock({ orientation: 'landscape' });
+            setIsFullscreen(true);
           } else {
             await ScreenOrientation.lock({ orientation: 'portrait' });
+            setIsFullscreen(false);
           }
         } catch {
           // Ignore on desktop browsers

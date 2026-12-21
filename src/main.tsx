@@ -4,6 +4,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { initDiagnostics } from './services/diagnosticService';
 import { detectIsTVDevice } from './utils/device';
+import { initTvSpatialNavigation } from './utils/tvSpatialNav';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import App from './App.tsx';
 import './index.css';
@@ -16,6 +17,7 @@ if (Capacitor.isNativePlatform()) {
   if (isTv) {
     StatusBar.hide().catch(() => {});
     ScreenOrientation.lock({ orientation: 'landscape' }).catch(() => {});
+    initTvSpatialNavigation();    
   } else {
     StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
     StatusBar.setBackgroundColor({ color: '#09090b' }).catch(() => {});

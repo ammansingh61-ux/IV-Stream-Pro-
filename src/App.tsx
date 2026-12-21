@@ -2063,6 +2063,7 @@ export default function App() {
               : 'w-full max-w-none h-screen overflow-y-auto overflow-x-hidden flex flex-col'
           }
         >
+          {!settingsOpen && (
           <HeaderBar
             activeTab={activeTab}
             onSelectTab={(tab) => handleNavigateTab(tab)}
@@ -2077,6 +2078,7 @@ export default function App() {
             onOpenSettings={() => { setSettingsInitialSection('overview'); setSettingsOpen(true); }}
             interfaceLayout={interfaceLayout}
             hasLeftSidebar={showTvSidebar}
+            )}
           />
 
           <main className={`w-full ${Capacitor.isNativePlatform() ? 'pb-32' : ''}`}>
@@ -2158,7 +2160,7 @@ export default function App() {
             )}
           </main>
 
-          {!showTvSidebar && (
+          {!showTvSidebar && !settingsOpen && (
             <MobileBottomNav
               activeTab={activeTab}
               onSelectTab={(tab) => handleNavigateTab(tab)}

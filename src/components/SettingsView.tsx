@@ -667,9 +667,7 @@ export function SettingsView({
         </div>
       </div>
     </section>
-  )}
-  {section === 'general' && (
-
+    {section === 'general' && (
         <div className="space-y-6">
           {/* Account & License Status */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-3xl border border-white/10 bg-[#12141B] p-5">

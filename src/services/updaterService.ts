@@ -159,13 +159,23 @@ export async function checkForAppUpdate(
 
 export async function applyInstantWebUpdate(webSha: string): Promise<void> {
   const versionId = `1.0.${Date.now()}`;
-  const bundleUrl = `${LIVE_PAGES_BASE_URL}/bundle.zip`;
+  const releaseBundleUrl =
+        ['https:/', 'github.com', 'ammansingh61-ux', 'iMStream', 'releases', 'latest', 'download', 'bundle.zip'].join('/');
+  const pagesBundleUrl = `${LIVE_PAGES_BASE_URL}/bundle.zip`;
 
   if (Capacitor.isNativePlatform()) {
-    const bundle = await CapacitorUpdater.download({
-      url: bundleUrl,
-      version: versionId,
-    });
+    let bundle;
+    try {
+      bundle = await CapacitorUpdater.download({
+        url: releaseBundleUrl,
+        version: versionId,
+      });
+    } catch {
+      bundle = await CapacitorUpdater.download({
+        url: pagesBundleUrl,
+        version: versionId,
+      });
+    }
     if (webSha) {
       saveInstalledWebSha(webSha);
     }
@@ -173,6 +183,13 @@ export async function applyInstantWebUpdate(webSha: string): Promise<void> {
     return;
   }
 
+  if (webSha) {
+    saveInstalledWebSha(webSha);
+  }
+  if (typeof window !== 'undefined') {
+    window.location.reload();
+  }
+}
   if (webSha) {
     saveInstalledWebSha(webSha);
   }

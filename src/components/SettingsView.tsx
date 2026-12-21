@@ -871,18 +871,6 @@ export function SettingsView({
                 <span>{checkingForUpdate ? 'Checking...' : 'Check for Updates'}</span>
               </button>
             </div>
-            {updateStatusBanner && (
-              <div
-                role="status"
-                className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
-                  updateStatusBanner.variant === 'success'
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
-                }`}
-              >
-                {updateStatusBanner.message}
-              </div>
-            )}
           </div>
         </div>
       )}

@@ -196,4 +196,3 @@ export async function applyInstantWebUpdate(webSha: string): Promise<void> {
   if (typeof window !== 'undefined') {
     window.location.reload();
   }
-}

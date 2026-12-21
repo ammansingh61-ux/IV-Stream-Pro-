@@ -243,11 +243,11 @@ export default function App() {
   const isTV = useMemo(() => detectIsTVDevice(), []);
   const userExplicitMobile =
     layoutExplicit && (settings.interfaceLayout || 'modern_glass') === 'modern_glass';
-  const isAutoTvMode = (isTV || isTvScreen) && !userExplicitMobile;
+  const isAutoTvMode = isTV && !userExplicitMobile;
   const showTvSidebar =
     (settings.interfaceLayout || 'modern_glass') === 'tivimate_grid' || isAutoTvMode;
   const interfaceLayout: AppInterfaceLayout =
-    (isTV || isTvScreen) && !layoutExplicit
+     isTV && !layoutExplicit
       ? 'tivimate_grid'
       : settings.interfaceLayout || 'modern_glass';
 
@@ -2040,6 +2040,10 @@ export default function App() {
 
       {/* Main app layout wrapper - hidden while Video Player is active so nothing bleeds through */}
       <div
+        style={{
+          paddingLeft: 'env(safe-area-inset-left)',
+          paddingRight: 'env(safe-area-inset-right)',
+        }}
         className={`app-layout-wrapper w-full max-w-none h-screen overflow-hidden ${playingState ? 'hidden' : ''} ${
           showTvSidebar ? 'flex h-screen w-full' : ''
         }`}

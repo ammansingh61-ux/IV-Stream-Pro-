@@ -1823,8 +1823,9 @@ export default function App() {
     setIsDownloadingUpdate(true);
     try {
       await applyInstantWebUpdate(updateModalInfo.webSha);
-    } catch {
-      setUpdateInstallError('Failed to apply update. Please try again.');
+    } catch (err: any) {
+      const detail = err?.message || (typeof err === 'string' ? err : JSON.stringify(err));
+      setUpdateInstallError(`Update failed: ${detail || 'Unknown error'}`);
       setIsDownloadingUpdate(false);
     }
   }, [isDownloadingUpdate, updateModalInfo]);

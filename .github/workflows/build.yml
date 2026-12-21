@@ -36,7 +36,7 @@ jobs:
           (cd dist && zip -r ../bundle.zip .) && mv bundle.zip dist/bundle.zip
       - name: Add Android and Native ExoPlayer Bridge
         run: |
-       printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true},"CapacitorUpdater":{"autoUpdate":false}}}' > capacitor.config.json
+          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true},"CapacitorUpdater":{"autoUpdate":false}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android --iconBackgroundColor '#090606' --iconBackgroundColorDark '#090606' --splashBackgroundColor '#090606' --splashBackgroundColorDark '#090606' || true
           mkdir -p android/app/src/main/res/xml
@@ -44,7 +44,7 @@ jobs:
           python3 -c '
           import re
           g = open("android/app/build.gradle").read()
-          deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"androidx.media3:media3-ui:1.4.1\""
+          deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"anroidx.media3:media3-ui:1.4.1\""
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
           p = "android/app/src/main/AndroidManifest.xml"
           ms = open(p).read()

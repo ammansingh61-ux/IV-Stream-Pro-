@@ -178,10 +178,12 @@ export function SettingsView({
     try {
       const existing = localStorage.getItem('imstream_device_id');
       if (existing && existing.trim().length > 0) return existing.trim();
+      const generated = `IM-${Math.random().toString(36).substring(2, 6).toUpperCase()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+      localStorage.setItem('imstream_device_id', generated);
+      return generated;
     } catch {
-      // Ignore storage read failure
+      return 'IM-DEVICE-UNKNOWN';
     }
-    return 'IM-DEVICE-UNKNOWN';
   }, []);
 
   const handleCopyDeviceId = async () => {

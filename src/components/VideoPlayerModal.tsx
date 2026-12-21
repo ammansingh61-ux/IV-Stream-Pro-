@@ -3109,7 +3109,7 @@ export function VideoPlayerModal({
       if (tiltTimer) window.clearTimeout(tiltTimer);
       tiltTimer = window.setTimeout(async () => {
         pendingOrientation = null;
-        lockCooldownUntil = Date.now() + 1200;
+        lockCooldownUntil = Date.now() + 1800;
         try {
           if (target === 'landscape') {
             await ScreenOrientation.lock({ orientation: 'landscape' });
@@ -3135,7 +3135,6 @@ export function VideoPlayerModal({
       if (typeof window !== 'undefined' && 'DeviceMotionEvent' in window) {
         window.removeEventListener('devicemotion', handleDeviceMotion);
       }
-      void ScreenOrientation.unlock().catch(() => {});
     };
 
   }, [enterLandscapeFullscreen, exitLandscapeFullscreen, isFullscreen]);

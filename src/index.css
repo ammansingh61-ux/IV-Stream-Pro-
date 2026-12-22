@@ -217,8 +217,13 @@ html.tv-mode .tv-focus {
   transition: background-color 120ms ease, transform 120ms ease;
 }
 
-html.tv-mode .tv-focus * {
+html.tv-mode .tv-focus *,
+html.tv-mode button:focus *,
+html.tv-mode button:focus-visible *,
+html.tv-mode [tabindex]:focus * {
   color: #06070a !important;
+  fill: currentColor;
+  stroke: currentColor;
 }
 
 html.tv-mode input:focus,

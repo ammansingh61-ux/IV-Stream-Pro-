@@ -318,7 +318,7 @@ export function MediaCatalogView({
   }
 
   return (
-    <div className={`w-full max-w-none pt-5 pb-24 md:pb-12 ${isTvMode ? 'px-5 md:px-8 md:pt-6 md:pb-10' : 'px-3 sm:px-6 lg:px-8'}`}>
+    <div className={`w-full max-w-none pt-5 ${isTvMode ? 'pt-10' : ''} pb-24 md:pb-12 ${isTvMode ? 'px-5 md:px-8 md:pt-10 md:pb-10' : 'px-3 sm:px-6 lg:px-8'}`}>
       {pinToast && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-amber-400/35 bg-[#121622]/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-2xl backdrop-blur-md">
           {pinToast}

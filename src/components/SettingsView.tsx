@@ -152,6 +152,19 @@ export function SettingsView({
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  useEffect(() => {
+  if (!isTvMode) return;
+  const prev = sessionStorage.getItem('imstream_settings_prev');
+  sessionStorage.setItem('imstream_settings_prev', section);
+  if (section === 'overview' && prev && prev !== 'overview') {
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-settings-section="${prev}"]`
+      );
+      el?.focus();
+    });
+  }
+}, [section, isTvMode]);
     useEffect(() => {
     if (!onRegisterBackHandler) return;
 
@@ -621,6 +634,7 @@ export function SettingsView({
                 return (
                   <button
                     key={row.id}
+                    data-settings-section={row.id}
                     type="button"
                     onClick={() => setSection(row.id)}
                     className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"

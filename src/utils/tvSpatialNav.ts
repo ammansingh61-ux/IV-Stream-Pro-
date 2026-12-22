@@ -30,6 +30,13 @@ function getFocusable(root: ParentNode): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisible);
 }
 
+function getActiveModal(): HTMLElement | null {
+  const candidates = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], .fixed.inset-0')
+  ).filter((el) => isVisible(el) && getFocusable(el).length > 0);
+  return candidates.length > 0 ? candidates[candidates.length - 1] : null;
+}
+
 function getSidebar(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-tv-zone="sidebar"]');
 }
@@ -93,37 +100,12 @@ function closestByX(target: HTMLElement, candidates: HTMLElement[]): HTMLElement
   });
 }
 
-function handleArrow(dir: Dir) {
-  const sidebar = getSidebar();
-  const content = getContent();
-  const active = currentEl && isVisible(currentEl) ? currentEl : null;
-
-  if (!active) {
-    const activeNav =
-      sidebar?.querySelector<HTMLElement>('[aria-current="page"]') ??
-      (sidebar ? getFocusable(sidebar)[0] : null);
-    setTvFocus(activeNav ?? getFocusable(content)[0]);
-    return;
-  }
-
-  if (sidebar?.contains(active)) {
-    const items = getFocusable(sidebar);
-    const idx = items.indexOf(active);
-    if (dir === 'ArrowDown') {
-      setTvFocus(items[Math.min(idx + 1, items.length - 1)]);
-    } else if (dir === 'ArrowUp') {
-      setTvFocus(items[Math.max(idx - 1, 0)]);
-    } else if (dir === 'ArrowRight') {
-      const target =
-        lastContentEl && content.contains(lastContentEl) && isVisible(lastContentEl)
-          ? lastContentEl
-          : getRows(content, sidebar)[0]?.[0];
-      setTvFocus(target);
-    }
-    return;
-  }
-
-  const rows = getRows(content, sidebar);
+function moveInRows(
+  rows: HTMLElement[][],
+  active: HTMLElement,
+  dir: Dir,
+  sidebar: HTMLElement | null
+) {
   const rowIdx = rows.findIndex((r) => r.includes(active));
   if (rowIdx === -1) {
     setTvFocus(rows[0]?.[0]);
@@ -158,6 +140,52 @@ function handleArrow(dir: Dir) {
   }
 }
 
+function handleArrow(dir: Dir) {
+  const modal = getActiveModal();
+  if (modal) {
+    const rows = getRows(modal);
+    if (rows.length === 0) return;
+    if (!currentEl || !modal.contains(currentEl) || !isVisible(currentEl)) {
+      setTvFocus(rows[0][0]);
+      return;
+    }
+    moveInRows(rows, currentEl, dir, null);
+    return;
+  }
+
+  const sidebar = getSidebar();
+  const content = getContent();
+  const active = currentEl && isVisible(currentEl) ? currentEl : null;
+
+  if (!active) {
+    const activeNav =
+      sidebar?.querySelector<HTMLElement>('[aria-current="page"]') ??
+      (sidebar ? getFocusable(sidebar)[0] : null);
+    setTvFocus(activeNav ?? getFocusable(content)[0]);
+    return;
+  }
+
+  if (sidebar?.contains(active)) {
+    const items = getFocusable(sidebar);
+    const idx = items.indexOf(active);
+    if (dir === 'ArrowDown') {
+      setTvFocus(items[Math.min(idx + 1, items.length - 1)]);
+    } else if (dir === 'ArrowUp') {
+      setTvFocus(items[Math.max(idx - 1, 0)]);
+    } else if (dir === 'ArrowRight') {
+      const target =
+        lastContentEl && content.contains(lastContentEl) && isVisible(lastContentEl)
+          ? lastContentEl
+          : getRows(content, sidebar)[0]?.[0];
+      setTvFocus(target);
+    }
+    return;
+  }
+
+  const rows = getRows(content, sidebar);
+  moveInRows(rows, active, dir, sidebar);
+}
+
 export function initTvSpatialNavigation(): void {
   if (typeof window === 'undefined' || (window as any).__imstreamTvNavInit) return;
   (window as any).__imstreamTvNavInit = true;
@@ -187,7 +215,13 @@ export function initTvSpatialNavigation(): void {
         return;
       }
 
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Select' || e.keyCode === 13 || e.keyCode === 23) {
+      if (
+        e.key === 'Enter' ||
+        e.key === ' ' ||
+        e.key === 'Select' ||
+        e.keyCode === 13 ||
+        e.keyCode === 23
+      ) {
         if (currentEl && isVisible(currentEl)) {
           e.preventDefault();
           e.stopPropagation();
@@ -199,7 +233,6 @@ export function initTvSpatialNavigation(): void {
     true
   );
 
-  // Stop WebView from running a second jump on keyup
   window.addEventListener(
     'keyup',
     (e: KeyboardEvent) => {

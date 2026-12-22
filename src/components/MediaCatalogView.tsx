@@ -406,7 +406,7 @@ export function MediaCatalogView({
           aria-label={`${viewTitle} Categories`}
           className={`shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-20 ${
             isTvMode
-              ? 'w-[clamp(220px,22vw,280px)]
+              ? 'w-[clamp(220px,22vw,280px)]'
               : 'w-[144px] sm:w-[170px] lg:w-[210px] xl:w-[240px]'
           }`}
         >
@@ -418,7 +418,7 @@ export function MediaCatalogView({
               {modeCategories.length}
             </span>
           </div>
-
+          {!isTvMode && (
           <div className="relative mb-2.5">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
@@ -429,6 +429,7 @@ export function MediaCatalogView({
               className="w-full min-h-[34px] rounded-xl border border-white/10 bg-[#121622] pl-8 pr-2 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
             />
           </div>
+          )}
 
           <div className="flex flex-col gap-1.5 max-h-[calc(100vh-220px)] overflow-y-auto pr-0.5">
             <button

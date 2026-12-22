@@ -50,12 +50,12 @@ export function TvNavigationRail({
         >
           <img
             src="./icon.png"
-            alt="iMStream"
+            alt="iMStream Pro"
             className="h-9 w-9 shrink-0 rounded-xl object-cover border border-orange-500/35 shadow-md"
           />
           <div className="min-w-0">
             <p className="font-display text-lg font-bold tracking-tight text-white leading-none">
-              iM<span className="text-sky-400">Stream</span>
+              iM<span className="text-sky-400">Stream</span> Pro
             </p>
             <p className="mt-1 truncate text-[11px] text-slate-400">
               {activePlaylist?.name || 'No Playlist'}

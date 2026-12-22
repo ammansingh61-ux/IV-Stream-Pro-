@@ -36,7 +36,7 @@ jobs:
           (cd dist && zip -r ../bundle.zip .) && mv bundle.zip dist/bundle.zip
       - name: Add Android and Native ExoPlayer Bridge
         run: |
-          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
+          printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream Pro","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android --iconBackgroundColor '#090606' --iconBackgroundColorDark '#090606' --splashBackgroundColor '#090606' --splashBackgroundColorDark '#090606' || true
           mkdir -p android/app/src/main/res/xml

@@ -4863,6 +4863,7 @@ export function VideoPlayerModal({
                     aria-label="Lock Screen"
                     title="Lock player controls"
                     onClick={() => {
+                      if (document.documentElement.classList.contains('tv-mode')) return;
                       setIsLocked(true);
                       setShowUnlockHint(true);
                       if (lockHintTimerRef.current) window.clearTimeout(lockHintTimerRef.current);

@@ -1,17 +1,13 @@
 import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
-
-export const LIVE_PAGES_BASE_URL = 'https://github.io';
+export const LIVE_PAGES_BASE_URL = 'https://' + 'ammansingh61-ux.github.io/iMStream';
 export const LIVE_VERSION_JSON_URL = `${LIVE_PAGES_BASE_URL}/version.json`;
-export const LATEST_APK_URL =
-  'https://github.com';
 export const WEB_SHA_STORAGE_KEY = 'imstream_web_sha';
 
 interface NativePlayerUpdaterPlugin {
   installUpdate: (options: { url: string }) => Promise<void>;
 }
 
-export const NativePlayerUpdater =
-  registerPlugin<NativePlayerUpdaterPlugin>('NativePlayer');
+export const NativePlayerUpdater = registerPlugin<NativePlayerUpdaterPlugin>('NativePlayer');
 
 export interface AppReleaseUpdate {
   version: string;
@@ -32,7 +28,6 @@ interface LiveVersionPayload {
   build?: string;
   message?: string;
   publishedAt?: string;
-  apkUrl?: string;
 }
 
 export function stripLeadingV(version: string): string {
@@ -102,13 +97,11 @@ export async function checkForAppUpdate(
       message: 'You are up to date! (Latest version active)',
     };
   }
-
-  try {
+      try {
     const localRes = await fetch('./version.json', { cache: 'no-store' });
     if (localRes.ok) {
       const localData = await localRes.json();
-      const localSha =
-        typeof localData?.sha === 'string' ? localData.sha.trim() : '';
+      const localSha = typeof localData?.sha === 'string' ? localData.sha.trim() : '';
       if (localSha && localSha === latestWebSha) {
         saveInstalledWebSha(latestWebSha);
         return {
@@ -143,45 +136,26 @@ export async function checkForAppUpdate(
 
   const shortSha = data?.build || latestWebSha.slice(0, 7);
   const publishedAt = data?.publishedAt || '';
-  const apkUrl =
-    typeof data?.apkUrl === 'string' && data.apkUrl.trim().length > 0
-      ? data.apkUrl.trim()
-      : LATEST_APK_URL;
   const commitMessage =
     typeof data?.message === 'string' && data.message.trim().length > 0
       ? data.message.trim()
-      : 'A newer APK build is ready to download and install.';
+      : 'A newer UI update is ready to apply instantly inside the app.';
 
   return {
     status: 'update-available',
     update: {
       version: shortSha,
-      tagName: 'latest',
+      tagName: 'gh-pages',
       titleLabel: `Build #${shortSha}`,
       releaseNotes: commitMessage,
       webSha: latestWebSha,
-      htmlUrl: apkUrl,
+      htmlUrl: LIVE_PAGES_BASE_URL,
       publishedAt,
     },
   };
 }
 
-export async function applyInstantWebUpdate(
-  webSha: string,
-  apkUrl: string = LATEST_APK_URL
-): Promise<void> {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      await NativePlayerUpdater.installUpdate({ url: apkUrl });
-      return;
-    } catch {
-      if (typeof window !== 'undefined') {
-        window.open(apkUrl, '_system');
-      }
-      return;
-    }
-  }
-
+export async function applyInstantWebUpdate(webSha: string): Promise<void> {
   if (webSha) {
     saveInstalledWebSha(webSha);
   }

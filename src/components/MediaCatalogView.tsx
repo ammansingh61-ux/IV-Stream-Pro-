@@ -691,7 +691,8 @@ export function MediaCatalogView({
                               <Play className="h-3.5 w-3.5 fill-current" />
                             </span>
                           </button>
-
+                          {!isTvMode && (
+                            <>
                           <button
                             type="button"
                             tabIndex={0}
@@ -715,6 +716,8 @@ export function MediaCatalogView({
                           >
                             <EyeOff className="h-4 w-4" />
                           </button>
+                            </>
+                        )}
                         </div>
                       );
                     })}
@@ -867,7 +870,8 @@ export function MediaCatalogView({
                           <Play className="h-4 w-4 fill-current" />
                         </span>
                       </button>
-
+                      {!isTvMode && (
+                        <>
                       <button
                         type="button"
                         aria-label={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
@@ -891,6 +895,8 @@ export function MediaCatalogView({
                       >
                         <EyeOff className="h-4 w-4" />
                       </button>
+                        </>
+                    )}
                     </div>
                   );
                 })}

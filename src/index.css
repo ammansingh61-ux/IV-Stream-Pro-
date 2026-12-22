@@ -247,3 +247,16 @@ html.tv-mode textarea:focus {
   border-color: #38bdf8 !important;
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35) !important;
 }
+/* Keep focused elements and scrolled targets clear of the sticky top header on TV */
+html,
+body,
+main,
+[data-scroll-container],
+button,
+a,
+input,
+select,
+[tabindex="0"] {
+  scroll-margin-top: 96px;
+  scroll-margin-bottom: 32px;
+}

@@ -807,7 +807,7 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={onOpenUpgradeGate}
-                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white" scroll-mt-24"
+                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-white scroll-mt-24"
               >
                 <CreditCard className="h-4 w-4" />
                 <span>Activate License Key</span>

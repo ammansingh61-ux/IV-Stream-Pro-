@@ -404,7 +404,7 @@ export function MediaCatalogView({
         {/* Left Column: Vertical Scrollable Category Sidebar */}
         <aside
           aria-label={`${viewTitle} Categories`}
-          className={`shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-20 ${
+                    className={`shrink-0 rounded-2xl border border-white/8 bg-[#0C0F17] p-2 sm:p-3 sticky top-24 scroll-mt-24 ${
             isTvMode
               ? 'w-[clamp(220px,22vw,280px)]'
               : 'w-[144px] sm:w-[170px] lg:w-[210px] xl:w-[240px]'

@@ -43,9 +43,7 @@ export function TvNavigationRail({
     >
       <div className="p-2.5 md:pt-6 md:pl-5 md:pr-3.5 space-y-3.5 overflow-y-auto">
         {/* Brand */}
-        <button
-          type="button"
-          tabIndex={-1}
+        <div
           data-tv-ignore
           onClick={() => onSelectTab('home')}
           className="w-full flex items-center justify-start gap-2.5 rounded-xl p-2 text-left transition-all hover:bg-white/5 focus:outline-none"
@@ -63,7 +61,7 @@ export function TvNavigationRail({
               {activePlaylist?.name || 'No Playlist'}
             </p>
           </div>
-        </button>
+        </div>
 
         {/* Primary TV Tabs */}
         <nav className="space-y-1.5" aria-label="TV Sections">

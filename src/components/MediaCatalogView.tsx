@@ -946,6 +946,7 @@ export function MediaCatalogView({
                           <ChevronRight className="h-4 w-4 text-slate-400 shrink-0 group-hover:text-blue-400" />
                         </div>
                       </button>
+                      {!isTvMode && (
 
                       <button
                         type="button"
@@ -961,6 +962,7 @@ export function MediaCatalogView({
                       >
                         <Star className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
                       </button>
+                      )}
                     </div>
                   );
                 })}

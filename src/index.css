@@ -203,9 +203,12 @@ select:focus-visible,
   }
 }
 html.tv-mode button:focus,
-html.tv-mode [role="button"]:focus,
-html.tv-mode a:focus,
-html.tv-mode [tabindex]:not([tabindex="-1"]):focus {
+html.tv-mode *:focus,
+html.tv-mode *:focus-visible {
+  outline: none !important;
+}
+
+html.tv-mode .tv-focus {
   outline: none !important;
   background-color: #38bdf8 !important;
   color: #06070a !important;
@@ -214,10 +217,7 @@ html.tv-mode [tabindex]:not([tabindex="-1"]):focus {
   transition: background-color 120ms ease, transform 120ms ease;
 }
 
-html.tv-mode button:focus *,
-html.tv-mode [role="button"]:focus *,
-html.tv-mode a:focus *,
-html.tv-mode [tabindex]:not([tabindex="-1"]):focus * {
+html.tv-mode .tv-focus * {
   color: #06070a !important;
 }
 

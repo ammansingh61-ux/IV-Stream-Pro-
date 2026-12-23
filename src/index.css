@@ -298,3 +298,8 @@ select,
   scroll-margin-top: 96px;
   scroll-margin-bottom: 32px;
 }
+html.tv-mode main button,
+html.tv-mode main [tabindex] {
+  scroll-margin-top: 9rem !important;
+  scroll-margin-bottom: 3rem !important;
+}

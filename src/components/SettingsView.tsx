@@ -535,13 +535,6 @@ document.querySelector('main')?.scrollTo(0, savedY);
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenSourcesModal}
-            className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/15"
-          >
-            Sources
-          </button>
 
           {section !== 'overview' && (
             <button

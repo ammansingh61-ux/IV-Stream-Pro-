@@ -11,6 +11,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AMAZON_PRO_PRICE_LABEL,
+  purchaseAmazonPro,
+  restoreProAccess,
   verifyAndActivateLicenseKey,
   type LicenseConfig,
 } from '../services/licenseService';
@@ -87,7 +90,41 @@ export function TrialExpiredGate({
       setVerifying(false);
     }
   };
+  const handleAmazonPurchase = async () => {
+    if (verifying) return;
+    setVerifying(true);
+    setFeedback(null);
+    try {
+      const result = await purchaseAmazonPro();
+      setFeedback({
+        type: result.ok ? 'success' : 'error',
+        text: result.message,
+      });
+      if (result.ok) {
+        onUnlocked();
+      }
+    } finally {
+      setVerifying(false);
+    }
+  };
 
+  const handleRestorePurchase = async () => {
+    if (verifying) return;
+    setVerifying(true);
+    setFeedback(null);
+    try {
+      const result = await restoreProAccess();
+      setFeedback({
+        type: result.unlocked ? 'success' : 'error',
+        text: result.message,
+      });
+      if (result.unlocked) {
+        onUnlocked();
+      }
+    } finally {
+      setVerifying(false);
+    }
+  };
   return (
     <div
       className="fixed inset-0 z-[10050] flex items-center justify-center overflow-y-auto bg-[#06070A]/96 p-4 backdrop-blur-lg"
@@ -190,7 +227,24 @@ export function TrialExpiredGate({
               <ExternalLink className="h-4 w-4" />
               <span>Open Checkout in Browser</span>
             </button>
-
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={verifying}
+                onClick={() => void handleAmazonPurchase()}
+                className="w-full min-h-[44px] rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 focus:outline-none focus:ring-2 focus:ring-white disabled:opacity-50"
+              >
+                Unlock Pro ({AMAZON_PRO_PRICE_LABEL})
+              </button>
+              <button
+                type="button"
+                disabled={verifying}
+                onClick={() => void handleRestorePurchase()}
+                className="w-full min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white disabled:opacity-50"
+              >
+                Restore Purchase
+              </button>
+            </div>
             {/* D-Pad Friendly License Key Input + Activate Button */}
             <div className="rounded-2xl border border-white/10 bg-[#0A0D14] p-4 space-y-2.5">
               <label

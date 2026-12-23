@@ -4869,8 +4869,8 @@ export function VideoPlayerModal({
                       <span>+10s</span>
                     </button>
                   )}
-
-                  <button
+{!document.documentElement.classList.contains('tv-mode') && ( 
+                 <button
                     type="button"
                     tabIndex={0}
                     aria-label="Lock Screen"
@@ -4889,7 +4889,7 @@ export function VideoPlayerModal({
                   >
                     <Lock className="h-4 w-4" />
                   </button>
-
+                   )}
                   <button
                     type="button"
                     tabIndex={0}

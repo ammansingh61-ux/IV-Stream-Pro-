@@ -303,3 +303,17 @@ html.tv-mode main [tabindex] {
   scroll-margin-top: 9rem !important;
   scroll-margin-bottom: 3rem !important;
 }
+html.tv-mode [role="dialog"] button,
+html.tv-mode .fixed button {
+  transition: none !important;
+}
+
+html.tv-mode [role="dialog"] button:focus,
+html.tv-mode [role="dialog"] button:focus-visible,
+html.tv-mode .fixed button:focus,
+html.tv-mode .fixed button:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  transform: none !important;
+  box-shadow: inset 0 0 0 2px #38bdf8 !important;
+}

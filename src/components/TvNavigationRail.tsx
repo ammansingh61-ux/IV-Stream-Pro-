@@ -41,7 +41,7 @@ export function TvNavigationRail({
       aria-label="TV Vertical Navigation Rail"
       className="fixed left-0 top-0 bottom-0 h-screen w-[clamp(136px,19vw,220px)] md:w-[220px] shrink-0 border-r border-white/10 bg-[#080A10] flex flex-col justify-between z-30 select-none"
     >
-      <div className="p-2.5 md:pt-3 md:pl-5 md:pr-3.5 space-y-2 overflow-y-auto">
+      <div className="p-2.5 md:pt-3 md:pl-5 md:pr-3.5 space-y-2 overflow-y-visible">
         {/* Brand */}
         <div
           data-tv-ignore

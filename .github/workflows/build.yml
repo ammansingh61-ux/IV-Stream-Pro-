@@ -463,22 +463,20 @@ jobs:
               const outDir = "android/app/src/main/res/drawable-xhdpi";
               fs.mkdirSync(outDir, { recursive: true });
 
-              const logo = await sharp("assets/icon-only.png")
-                .resize(136, 136, { fit: "contain", background: { r: 6, g: 12, b: 22, alpha: 1 } })
+              const bannerBg = await sharp("assets/icon-only.png")
+                .resize(320, 180, { fit: "cover" })
+                .blur(18)
+                .modulate({ brightness: 0.45 })
                 .toBuffer();
 
-              const banner = await sharp({
-                create: {
-                  width: 320,
-                  height: 180,
-                  channels: 4,
-                  background: { r: 6, g: 12, b: 22, alpha: 1 }
-                }
-              })
+              const logo = await sharp("assets/icon-only.png")
+                .resize(150, 150, { fit: "contain" })
+                .toBuffer();
+
+              const banner = await sharp(bannerBg)
                 .composite([{ input: logo, gravity: "center" }])
                 .png()
                 .toBuffer();
-
               fs.writeFileSync(path.join(outDir, "tv_banner.png"), banner);
               const splashBg = await sharp("assets/icon-only.png")
                 .resize(1920, 1080, { fit: "cover" })
@@ -508,7 +506,8 @@ jobs:
               let xml = fs.readFileSync(manifestPath, "utf8");
               if (!xml.includes("android:banner=")) {
                 xml = xml.replace("<application", "<application\n        android:banner=\"@drawable/tv_banner\"");
-                fs.writeFileSync(manifestPath, xml, "utf8");
+                xml = xml.replace("<activity", "<activity\n        android:banner=\"@drawable/tv_banner\"");
+          fs.writeFileSync(manifestPath, xml, "utf8");
               }
               const stylesPath = "android/app/src/main/res/values/styles.xml";
               if (fs.existsSync(stylesPath)) {

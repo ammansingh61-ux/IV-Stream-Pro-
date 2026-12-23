@@ -452,6 +452,77 @@ jobs:
           }
           EOF
           npx cap sync
+      - name: Generate Fire TV 16:9 android:banner
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const sharp = require("sharp");
+
+            (async () => {
+              const outDir = "android/app/src/main/res/drawable-xhdpi";
+              fs.mkdirSync(outDir, { recursive: true });
+
+              const logo = await sharp("assets/icon-only.png")
+                .resize(136, 136, { fit: "contain", background: { r: 6, g: 12, b: 22, alpha: 1 } })
+                .toBuffer();
+
+              const banner = await sharp({
+                create: {
+                  width: 320,
+                  height: 180,
+                  channels: 4,
+                  background: { r: 6, g: 12, b: 22, alpha: 1 }
+                }
+              })
+                .composite([{ input: logo, gravity: "center" }])
+                .png()
+                .toBuffer();
+
+              fs.writeFileSync(path.join(outDir, "tv_banner.png"), banner);
+              const splashBg = await sharp("assets/icon-only.png")
+                .resize(1920, 1080, { fit: "cover" })
+                .blur(45)
+                .modulate({ brightness: 0.35 })
+                .toBuffer();
+
+              const splashLogo = await sharp("assets/icon-only.png")
+                .resize(420, 420, { fit: "contain" })
+                .toBuffer();
+
+              const fullSplash = await sharp(splashBg)
+                .composite([{ input: splashLogo, gravity: "center" }])
+                .png()
+                .toBuffer();
+
+              for (const dir of [
+                "android/app/src/main/res/drawable",
+                "android/app/src/main/res/drawable-land-xhdpi",
+                "android/app/src/main/res/drawable-port-xhdpi",
+              ]) {
+                fs.mkdirSync(dir, { recursive: true });
+                fs.writeFileSync(path.join(dir, "splash.png"), fullSplash);
+              }
+
+              const manifestPath = "android/app/src/main/AndroidManifest.xml";
+              let xml = fs.readFileSync(manifestPath, "utf8");
+              if (!xml.includes("android:banner=")) {
+                xml = xml.replace("<application", "<application\n        android:banner=\"@drawable/tv_banner\"");
+                fs.writeFileSync(manifestPath, xml, "utf8");
+              }
+              const stylesPath = "android/app/src/main/res/values/styles.xml";
+              if (fs.existsSync(stylesPath)) {
+                let styles = fs.readFileSync(stylesPath, "utf8");
+                if (!styles.includes("android:windowBackground")) {
+                  styles = styles.replace(
+                    "</style>",
+                    "    <item name=\"android:windowBackground\">#06070a</item>\n    </style>"
+                  );
+                  fs.writeFileSync(stylesPath, styles, "utf8");
+                }
+              }          
+            })();
+          '          
       - name: Build Signed Release APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

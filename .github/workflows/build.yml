@@ -488,7 +488,43 @@ jobs:
       - name: Generate Amazon Appstore Assets
         run: |
           mkdir -p amazon-assets
-          node -e "const s=require('sharp');(async()=>{await s('assets/icon-only.png').resize(114,114).png().toFile('amazon-assets/icon-114x114.png');await s('assets/icon-only.png').resize(512,512).png().toFile('amazon-assets/icon-512x512.png');const mask=Buffer.from('<svg width=\"260\" height=\"260\"><rect x=\"0\" y=\"0\" width=\"260\" height=\"260\" rx=\"52\" ry=\"52\" fill=\"#fff\"/></svg>');const logo=await s('assets/icon-only.png').resize(260,260).composite([{input:mask,blend:'dest-in'}]).png().toBuffer();const bannerBg=Buffer.from('<svg width=\"1280\" height=\"720\"><defs><radialGradient id=\"bg\" cx=\"32%\" cy=\"50%\" r=\"70%\"><stop offset=\"0%\" stop-color=\"#3b1508\"/><stop offset=\"55%\" stop-color=\"#120908\"/><stop offset=\"100%\" stop-color=\"#06070a\"/></radialGradient></defs><rect width=\"1280\" height=\"720\" fill=\"url(#bg)\"/><rect x=\"296\" y=\"226\" width=\"268\" height=\"268\" rx=\"56\" ry=\"56\" fill=\"none\" stroke=\"#f97316\" stroke-opacity=\"0.45\" stroke-width=\"4\"/><text x=\"620\" y=\"355\" font-family=\"sans-serif\" font-size=\"84\" font-weight=\"800\" fill=\"#ffffff\" letter-spacing=\"-1\">iMStream</text><text x=\"622\" y=\"418\" font-family=\"sans-serif\" font-size=\"32\" font-weight=\"500\" fill=\"#94a3b8\">Next-Gen Media &amp; Playlist Player</text></svg>');await s(bannerBg).composite([{input:logo,top:230,left:300}]).png().toFile('amazon-assets/firetv-banner-1280x720.png');const fullBg=Buffer.from('<svg width=\"1920\" height=\"1080\"><defs><radialGradient id=\"g\" cx=\"50%\" cy=\"45%\" r=\"65%\"><stop offset=\"0%\" stop-color=\"#331208\"/><stop offset=\"50%\" stop-color=\"#0f0808\"/><stop offset=\"100%\" stop-color=\"#06070a\"/></radialGradient></defs><rect width=\"1920\" height=\"1080\" fill=\"url(#g)\"/></svg>');await s(fullBg).png().toFile('amazon-assets/firetv-bg-1920x1080.png');})();"
+          node -e '
+            const sharp = require("sharp");
+            (async () => {
+              const iconSvg = Buffer.from(`
+                <svg width="1024" height="1024" viewBox="0 0 1024 1024">
+                  <defs>
+                    <radialGradient id="tile" cx="50%" cy="38%" r="72%">
+                      <stop offset="0%" stop-color="#132238"/>
+                      <stop offset="55%" stop-color="#0b1120"/>
+                      <stop offset="100%" stop-color="#06070a"/>
+                    </radialGradient>
+                    <linearGradient id="ribbon" x1="140" y1="360" x2="884" y2="664" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#22d3ee"/>
+                      <stop offset="52%" stop-color="#38bdf8"/>
+                      <stop offset="100%" stop-color="#3b82f6"/>
+                    </linearGradient>
+                  </defs>
+                  <rect width="1024" height="1024" fill="url(#tile)"/>
+                  <path d="M512 512 C432 372, 210 372, 210 512 C210 652, 432 652, 512 512 C592 372, 814 372, 814 512 C814 652, 592 652, 512 512 Z"
+                        fill="none" stroke="url(#ribbon)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M454 446 L570 578"
+                        fill="none" stroke="#0b1120" stroke-width="132" stroke-linecap="round"/>
+                  <path d="M446 438 L578 586"
+                        fill="none" stroke="url(#ribbon)" stroke-width="92" stroke-linecap="round"/>
+                </svg>
+              `);
+              await sharp(iconSvg).png().toFile("assets/icon-only.png");
+              await sharp("assets/icon-only.png").resize(114, 114).png().toFile("amazon-assets/icon-114x114.png");
+              await sharp("assets/icon-only.png").resize(512, 512).png().toFile("amazon-assets/icon-512x512.png");
+              const mask = Buffer.from("<svg width=\"260\" height=\"260\"><rect x=\"0\" y=\"0\" width=\"260\" height=\"260\" rx=\"52\" ry=\"52\" fill=\"#fff\"/></svg>");
+              const logo = await sharp("assets/icon-only.png").resize(260, 260).composite([{ input: mask, blend: "dest-in" }]).png().toBuffer();
+              const bannerBg = Buffer.from("<svg width=\"1280\" height=\"720\"><defs><radialGradient id=\"bg\" cx=\"32%\" cy=\"50%\" r=\"70%\"><stop offset=\"0%\" stop-color=\"#0c2a44\"/><stop offset=\"55%\" stop-color=\"#091322\"/><stop offset=\"100%\" stop-color=\"#06070a\"/></radialGradient></defs><rect width=\"1280\" height=\"720\" fill=\"url(#bg)\"/><rect x=\"296\" y=\"226\" width=\"268\" height=\"268\" rx=\"56\" ry=\"56\" fill=\"none\" stroke=\"#22d3ee\" stroke-opacity=\"0.55\" stroke-width=\"4\"/><text x=\"620\" y=\"355\" font-family=\"sans-serif\" font-size=\"84\" font-weight=\"800\" fill=\"#ffffff\" letter-spacing=\"-1\">iMStream Pro</text><text x=\"622\" y=\"418\" font-family=\"sans-serif\" font-size=\"32\" font-weight=\"500\" fill=\"#94a3b8\">Next-Gen Media &amp; Playlist Player</text></svg>");
+              await sharp(bannerBg).composite([{ input: logo, top: 230, left: 300 }]).png().toFile("amazon-assets/firetv-banner-1280x720.png");
+              const fullBg = Buffer.from("<svg width=\"1920\" height=\"1080\"><defs><radialGradient id=\"g\" cx=\"50%\" cy=\"45%\" r=\"65%\"><stop offset=\"0%\" stop-color=\"#0c2a44\"/><stop offset=\"50%\" stop-color=\"#091322\"/><stop offset=\"100%\" stop-color=\"#06070a\"/></radialGradient></defs><rect width=\"1920\" height=\"1080\" fill=\"url(#g)\"/></svg>");
+              await sharp(fullBg).png().toFile("amazon-assets/firetv-bg-1920x1080.png");
+            })();
+          '
       - name: Upload Amazon Appstore Assets
         uses: actions/upload-artifact@v4
         with:

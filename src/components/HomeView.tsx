@@ -286,15 +286,6 @@ export function HomeView({
               No playlist added yet. Add your own M3U link, M3U file, or Xtream Codes login to start watching.
             </p>
           </div>
-          <button
-            type="button"
-            tabIndex={0}
-            onClick={() => onOpenConnectModal('xtream')}
-            className="inline-flex min-h-[50px] items-center justify-center gap-2.5 rounded-xl bg-blue-600 px-7 py-3 text-sm sm:text-base font-bold text-white shadow-lg shadow-blue-600/30 transition-all hover:bg-blue-500 active:scale-[0.98]"
-          >
-            <Plus className="h-5 w-5" />
-            <span>Add Playlist / Source</span>
-          </button>
         </div>
       </div>
     );

@@ -23,8 +23,11 @@ jobs:
         run: |
           npm install --legacy-peer-deps
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7 @capacitor/assets sharp --legacy-peer-deps
-          rm -rf assets && mkdir -p assets public
-          SRC="icon.png.jpg"
+          mkdir -p assets public
+          SRC="assets/icon-only.png"
+          if [ ! -f "$SRC" ]; then
+            SRC="icon.png.jpg"
+          fi
           if [ ! -f "$SRC" ]; then
             SRC=$(find . -maxdepth 1 -type f \( -iname "*icon*" -o -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
           fi

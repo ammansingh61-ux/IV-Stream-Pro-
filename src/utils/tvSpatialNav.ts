@@ -122,10 +122,36 @@ function moveInRows(
   const row = rows[rowIdx];
   const colIdx = row.indexOf(active);
 
-    if (dir === 'ArrowRight') {
-      if (colIdx + 1 < row.length) {
-        setTvFocus(row[colIdx + 1]);
-      } else if (active.closest('[data-tv-categories]')) {
+  if (dir === 'ArrowRight') {
+    const catBox = active.closest('[data-tv-categories]');
+    if (catBox) {
+      const catRight = catBox.getBoundingClientRect().right;
+      const a = active.getBoundingClientRect();
+      const aMidY = (a.top + a.bottom) / 2;
+      const posters = rows
+        .flat()
+        .filter((el) => !catBox.contains(el))
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.left >= catRight - 8 && r.bottom > 0 && r.top < window.innerHeight;
+        })
+        .sort((x, y) => {
+          const rx = x.getBoundingClientRect();
+          const ry = y.getBoundingClientRect();
+          const dy =
+            Math.abs((rx.top + rx.bottom) / 2 - aMidY) -
+            Math.abs((ry.top + ry.bottom) / 2 - aMidY);
+          return Math.abs(dy) > 40 ? dy : rx.left - ry.left;
+        });
+      if (posters[0]) {
+        setTvFocus(posters[0]);
+        return;
+      }
+    }
+    if (colIdx + 1 < row.length) {
+      setTvFocus(row[colIdx + 1]);
+    } else if (active.closest('[data-tv-categories]')) {
+
         const a = active.getBoundingClientRect();
         const aMidY = (a.top + a.bottom) / 2;
         const candidates = rows

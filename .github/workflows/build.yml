@@ -55,10 +55,10 @@ jobs:
           ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\"", ms, count=1)
           ms = ms.replace("<category android:name=\"android.intent.category.LAUNCHER\" />", "<category android:name=\"android.intent.category.LAUNCHER\" />\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />")
           prov = "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/provider_paths\" /></provider></application>"
-            if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
-            amz_rcv = "<receiver android:name=\"com.amazon.device.iap.ResponseReceiver\" android:permission=\"com.amazon.inapp.purchasing.Permission.NOTIFY\" android:exported=\"true\"><intent-filter><action android:name=\"com.amazon.inapp.purchasing.NOTIFY\" /></intent-filter></receiver></application>"
-            if "com.amazon.device.iap.ResponseReceiver" not in ms: ms = ms.replace("</application>", amz_rcv)
-            open(p, "w").write(ms)
+          if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
+          amz_rcv = "<receiver android:name=\"com.amazon.device.iap.ResponseReceiver\" android:permission=\"com.amazon.inapp.purchasing.Permission.NOTIFY\" android:exported=\"true\"><intent-filter><action android:name=\"com.amazon.inapp.purchasing.NOTIFY\" /></intent-filter></receiver></application>"
+          if "com.amazon.device.iap.ResponseReceiver" not in ms: ms = ms.replace("</application>", amz_rcv)
+          open(p, "w").write(ms)
           '
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
           package com.imstream.mediaplayer;

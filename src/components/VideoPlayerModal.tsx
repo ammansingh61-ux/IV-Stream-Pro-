@@ -3791,6 +3791,14 @@ export function VideoPlayerModal({
               clearLoadingState();
             }}
             onLoadedMetadata={() => {
+              const vw = videoRef.current?.videoWidth || 0;
+const vh = videoRef.current?.videoHeight || 0;
+if (vw > 0 && vh > 0) {
+  const videoRatio = vw / vh;
+  const screenRatio = window.innerWidth / window.innerHeight;
+  const isNarrow4x3 = videoRatio < 1.5 && screenRatio > 1.65 && screenRatio < 1.9;
+  setAspectMode(isNarrow4x3 ? 'stretch' : 'fit');
+}
               if (item.type !== 'live' && !userPausedRef.current && videoRef.current?.paused) {
                 videoRef.current.play().catch(() => {});
               }

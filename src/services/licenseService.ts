@@ -8,9 +8,12 @@ export const TRIAL_START_STORAGE_KEY = 'imstream_trial_start';
 export const PRO_UNLOCKED_STORAGE_KEY = 'imstream_pro_unlocked';
 export const LICENSE_KEY_STORAGE_KEY = 'imstream_license_key';
 export const TRIAL_DURATION_MS = 72 * 60 * 60 * 1000; // 3 days (72 hours)
+export const AMAZON_PRO_SKU = 'imstream_pro_unlock';
+export const AMAZON_PRO_PRICE_LABEL = '$6.99';
 
 interface NativeBillingPlugin {
-  restorePurchases?: () => Promise<{ unlocked?: boolean }>;
+  restorePurchases?: (options?: { sku?: string }) => Promise<{ unlocked?: boolean }>;
+  purchaseEntitlement?: (options: { sku: string }) => Promise<{ unlocked?: boolean }>;
 }
 
 const NativePlayer = registerPlugin<NativeBillingPlugin>('NativePlayer');
@@ -214,9 +217,9 @@ export async function restoreProAccess(): Promise<{
   }
   if (Capacitor.isNativePlatform() && typeof NativePlayer.restorePurchases === 'function') {
     try {
-      const res = await NativePlayer.restorePurchases();
+      const res = await NativePlayer.restorePurchases({ sku: AMAZON_PRO_SKU });
       if (res?.unlocked) {
-        setProUnlocked('RESTORED-PURCHASE');
+        setProUnlocked('AMAZON-PRO-UNLOCK');
         return { unlocked: true, message: 'Lifetime Pro Unlocked!' };
       }
     } catch {
@@ -227,4 +230,41 @@ export async function restoreProAccess(): Promise<{
     unlocked: false,
     message: 'Enter your Gumroad license key to activate this device.',
   };
+}
+
+export async function purchaseAmazonPro(): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  if (
+    !Capacitor.isNativePlatform() ||
+    typeof NativePlayer.purchaseEntitlement !== 'function'
+  ) {
+    return {
+      ok: false,
+      message: 'Amazon Appstore billing is only available in the installed app.',
+    };
+  }
+
+  try {
+    const res = await NativePlayer.purchaseEntitlement({
+      sku: AMAZON_PRO_SKU,
+    });
+    if (res?.unlocked) {
+      setProUnlocked('AMAZON-PRO-UNLOCK');
+      return {
+        ok: true,
+        message: `iMStream Pro unlocked (${AMAZON_PRO_PRICE_LABEL}).`,
+      };
+    }
+    return {
+      ok: false,
+      message: 'Purchase was not completed.',
+    };
+  } catch {
+    return {
+      ok: false,
+      message: 'Could not complete Amazon Appstore purchase.',
+    };
+  }
 }

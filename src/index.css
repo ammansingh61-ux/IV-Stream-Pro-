@@ -209,9 +209,9 @@ html.tv-mode *:focus-visible {
 }
 
 /* Keep solid cyan highlight ONLY in the left sidebar */
-html.tv-mode nav button:focus,
-html.tv-mode nav button:focus-visible,
-html.tv-mode nav .tv-focus {
+html.tv-mode aside button:focus,
+html.tv-mode aside button:focus-visible,
+html.tv-mode aside .tv-focus {
   outline: none !important;
   background-color: #38bdf8 !important;
   color: #06070a !important;
@@ -220,19 +220,19 @@ html.tv-mode nav .tv-focus {
   transition: background-color 120ms ease, transform 120ms ease;
 }
 
-html.tv-mode nav button:focus *,
-html.tv-mode nav button:focus-visible *,
-html.tv-mode nav .tv-focus * {
+html.tv-mode aside button:focus *,
+html.tv-mode aside button:focus-visible *,
+html.tv-mode aside .tv-focus * {
   color: #06070a !important;
   fill: currentColor;
   stroke: currentColor;
 }
 
 /* Bold high-contrast white outline ring everywhere outside nav */
-html.tv-mode button:not(nav button):focus,
-html.tv-mode button:not(nav button):focus-visible,
-html.tv-mode .tv-focus:not(nav .tv-focus),
-html.tv-mode [tabindex]:not(nav [tabindex]):focus {
+html.tv-mode button:not(aside button):focus,
+html.tv-mode button:not(aside button):focus-visible,
+html.tv-mode .tv-focus:not(aside .tv-focus),
+html.tv-mode [tabindex]:not(aside [tabindex]):focus {
   outline: 4px solid #ffffff !important;
   outline-offset: 3px !important;
   box-shadow:

@@ -44,7 +44,7 @@ jobs:
           python3 -c '
           import re
           g = open("android/app/build.gradle").read()
-          deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"androidx.media3:media3-ui:1.4.1\""
+            deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"androidx.media3:media3-ui:1.4.1\"\n    implementation \"com.amazon.device:amazon-appstore-sdk:3.0.9\""
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
           p = "android/app/src/main/AndroidManifest.xml"
           ms = open(p).read()
@@ -55,8 +55,10 @@ jobs:
           ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\"", ms, count=1)
           ms = ms.replace("<category android:name=\"android.intent.category.LAUNCHER\" />", "<category android:name=\"android.intent.category.LAUNCHER\" />\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />")
           prov = "<provider android:name=\"androidx.core.content.FileProvider\" android:authorities=\"${applicationId}.fileprovider\" android:exported=\"false\" android:grantUriPermissions=\"true\"><meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\" android:resource=\"@xml/provider_paths\" /></provider></application>"
-          if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
-          open(p, "w").write(ms)
+            if "FileProvider" not in ms: ms = ms.replace("</application>", prov)
+            amz_rcv = "<receiver android:name=\"com.amazon.device.iap.ResponseReceiver\" android:permission=\"com.amazon.inapp.purchasing.Permission.NOTIFY\" android:exported=\"true\"><intent-filter><action android:name=\"com.amazon.inapp.purchasing.NOTIFY\" /></intent-filter></receiver></application>"
+            if "com.amazon.device.iap.ResponseReceiver" not in ms: ms = ms.replace("</application>", amz_rcv)
+            open(p, "w").write(ms)
           '
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/MainActivity.java
           package com.imstream.mediaplayer;
@@ -145,7 +147,14 @@ jobs:
           }
           EOF
           cat << 'EOF' > android/app/src/main/java/com/imstream/mediaplayer/NativePlayerPlugin.java
-          package com.imstream.mediaplayer;
+          package com.imstream.mediaplayer;          import com.amazon.device.iap.PurchasingListener;
+          import com.amazon.device.iap.PurchasingService;
+          import com.amazon.device.iap.model.FulfillmentResult;
+          import com.amazon.device.iap.model.ProductDataResponse;
+          import com.amazon.device.iap.model.PurchaseResponse;
+          import com.amazon.device.iap.model.PurchaseUpdatesResponse;
+          import com.amazon.device.iap.model.Receipt;
+          import com.amazon.device.iap.model.UserDataResponse;
           import android.content.*;
           import android.content.pm.PackageManager;
           import android.content.res.Configuration;
@@ -365,7 +374,78 @@ jobs:
               @PluginMethod public void getVolume(PluginCall c) { AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); c.resolve(new JSObject().put("level", Math.round((a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)))); }
               @PluginMethod public void setVolume(PluginCall c) { int l = c.getInt("level", 50); AudioManager a = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE); a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round((Math.max(0, Math.min(100, l)) / 100f) * a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0); c.resolve(new JSObject().put("level", l)); }
               @PluginMethod public void setImmersive(PluginCall c) { boolean en = c.getBoolean("enabled", true); getActivity().runOnUiThread(() -> { WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(getActivity().getWindow(), getActivity().getWindow().getDecorView()); if (ic != null) { if (en) { ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); ic.hide(WindowInsetsCompat.Type.systemBars()); } else ic.show(WindowInsetsCompat.Type.systemBars()); } c.resolve(); }); }
-          }
+            private static final String PRO_SKU = "imstream_pro_unlock";
+            private PluginCall pendingPurchaseCall;
+            private PluginCall pendingRestoreCall;
+            private boolean iapListenerReady = false;
+
+            private void ensureAmazonIapListener() {
+              if (iapListenerReady) return;
+              iapListenerReady = true;
+              PurchasingService.registerListener(getContext().getApplicationContext(), new PurchasingListener() {
+                @Override
+                public void onUserDataResponse(UserDataResponse r) {}
+
+                @Override
+                public void onProductDataResponse(ProductDataResponse r) {}
+
+                @Override
+                public void onPurchaseResponse(PurchaseResponse r) {
+                  PluginCall call = pendingPurchaseCall;
+                  pendingPurchaseCall = null;
+                  if (call == null) return;
+                  JSObject out = new JSObject();
+                  PurchaseResponse.RequestStatus st = r.getRequestStatus();
+                  boolean ok = st == PurchaseResponse.RequestStatus.SUCCESSFUL
+                    || st == PurchaseResponse.RequestStatus.ALREADY_PURCHASED;
+                  if (st == PurchaseResponse.RequestStatus.SUCCESSFUL && r.getReceipt() != null) {
+                    PurchasingService.notifyFulfillment(
+                      r.getReceipt().getReceiptId(),
+                      FulfillmentResult.FULFILLED
+                    );
+                  }
+                  out.put("unlocked", ok);
+                  call.resolve(out);
+                }
+
+                @Override
+                public void onPurchaseUpdatesResponse(PurchaseUpdatesResponse r) {
+                  PluginCall call = pendingRestoreCall;
+                  pendingRestoreCall = null;
+                  if (call == null) return;
+                  boolean unlocked = false;
+                  if (r.getRequestStatus() == PurchaseUpdatesResponse.RequestStatus.SUCCESSFUL && r.getReceipts() != null) {
+                    for (Receipt rc : r.getReceipts()) {
+                      if (PRO_SKU.equals(rc.getSku()) && rc.getCancelDate() == null) {
+                        PurchasingService.notifyFulfillment(
+                          rc.getReceiptId(),
+                          FulfillmentResult.FULFILLED
+                        );
+                        unlocked = true;
+                      }
+                    }
+                  }
+                  JSObject out = new JSObject();
+                  out.put("unlocked", unlocked);
+                  call.resolve(out);
+                }
+              });
+            }
+
+            @PluginMethod
+            public void purchaseEntitlement(PluginCall call) {
+              ensureAmazonIapListener();
+              String sku = call.getString("sku", PRO_SKU);
+              pendingPurchaseCall = call;
+              PurchasingService.purchase(sku);
+            }
+
+            @PluginMethod
+            public void restorePurchases(PluginCall call) {
+              ensureAmazonIapListener();
+              pendingRestoreCall = call;
+              PurchasingService.getPurchaseUpdates(true);
+           }
           EOF
           npx cap sync
       - name: Build Signed Release APK

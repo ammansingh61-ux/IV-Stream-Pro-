@@ -228,6 +228,14 @@ html.tv-mode aside .tv-focus * {
   stroke: currentColor;
 }
 
+html.tv-mode aside button,
+html.tv-mode aside button:active,
+html.tv-mode aside button:focus:not(.tv-focus) {
+  outline: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
 /* Bold high-contrast white outline ring everywhere outside nav */
 html.tv-mode button:not(aside button):focus,
 html.tv-mode button:not(aside button):focus-visible,

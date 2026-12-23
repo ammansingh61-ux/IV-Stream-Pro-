@@ -159,10 +159,9 @@ export function SettingsView({
     const prev = prevSectionRef.current;
     if (prev !== section) {
       prevSectionRef.current = section;
-      const savedY = sectionScrollRef.current[section] ?? 0;
-      window.requestAnimationFrame(() => {
-        window.scrollTo(0, savedY);
-      });
+    const savedY = sectionScrollRef.current[section] ?? 0;
+window.scrollTo(0, savedY);
+document.querySelector('main')?.scrollTo(0, savedY);
     }
     const onScroll = () => {
       sectionScrollRef.current[section] = window.scrollY;

@@ -152,6 +152,24 @@ export function SettingsView({
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>(initialSection);
+    const sectionScrollRef = React.useRef<Record<string, number>>({});
+  const prevSectionRef = React.useRef<string>(section);
+
+  useEffect(() => {
+    const prev = prevSectionRef.current;
+    if (prev !== section) {
+      prevSectionRef.current = section;
+      const savedY = sectionScrollRef.current[section] ?? 0;
+      window.requestAnimationFrame(() => {
+        window.scrollTo(0, savedY);
+      });
+    }
+    const onScroll = () => {
+      sectionScrollRef.current[section] = window.scrollY;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [section]);
   useEffect(() => {
   if (!isTvMode) return;
   const prev = sessionStorage.getItem('imstream_settings_prev');

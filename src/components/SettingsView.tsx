@@ -156,18 +156,34 @@ export function SettingsView({
   const prevSectionRef = useRef<string>(section);
 
   useEffect(() => {
+    const getScroller = (): HTMLElement => {
+      let el = document.querySelector<HTMLElement>('[data-settings-section]')?.parentElement ?? null;
+      while (el) {
+        const oy = getComputedStyle(el).overflowY;
+        if (oy === 'auto' || oy === 'scroll') return el;
+        el = el.parentElement;
+      }
+      return (document.scrollingElement as HTMLElement) || document.documentElement;
+    };
+    const scroller = getScroller();
     const prev = prevSectionRef.current;
     if (prev !== section) {
       prevSectionRef.current = section;
-    const savedY = sectionScrollRef.current[section] ?? 0;
-window.scrollTo(0, savedY);
-document.querySelector('main')?.scrollTo(0, savedY);
+      const targetY = section === 'overview' ? (sectionScrollRef.current.overview ?? 0) : 0;
+      requestAnimationFrame(() => {
+        scroller.scrollTop = targetY;
+        window.scrollTo(0, targetY);
+      });
     }
     const onScroll = () => {
-      sectionScrollRef.current[section] = window.scrollY;
+      sectionScrollRef.current[section] = scroller.scrollTop || window.scrollY;
     };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll);
+    };
   }, [section]);
   useEffect(() => {
   if (!isTvMode) return;
@@ -532,19 +548,6 @@ return [...(activePlaylist?.categories ?? [])].sort((a, b) => {
               {section === 'overview' ? 'All Settings' : sectionTitleMap[section]}
             </h1>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-
-          {section !== 'overview' && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[40px] rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
-            >
-              Exit ✕
-            </button>
-          )}
         </div>
       </div>
 

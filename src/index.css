@@ -266,6 +266,16 @@ html.tv-mode textarea:focus {
   border-color: #38bdf8 !important;
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35) !important;
 }
+html.tv-mode main .divide-y button:focus,
+html.tv-mode main .divide-y button:focus-visible,
+html.tv-mode main .overflow-hidden button:focus,
+html.tv-mode main .overflow-hidden button:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  transform: none !important;
+  background-color: rgba(56, 189, 248, 0.16) !important;
+  box-shadow: inset 0 0 0 2px #38bdf8 !important;
+}
 /* Keep focused elements and scrolled targets clear of the sticky top header on TV */
 html,
 body,

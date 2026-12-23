@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   Activity,
@@ -152,8 +152,8 @@ export function SettingsView({
 }: SettingsViewProps) {
   const isNative = Capacitor.isNativePlatform();
   const [section, setSection] = useState<SettingsSection>(initialSection);
-    const sectionScrollRef = React.useRef<Record<string, number>>({});
-  const prevSectionRef = React.useRef<string>(section);
+    const sectionScrollRef = useRef<Record<string, number>>({});
+  const prevSectionRef = useRef<string>(section);
 
   useEffect(() => {
     const prev = prevSectionRef.current;

@@ -217,7 +217,7 @@ html.tv-mode aside .tv-focus {
   color: #06070a !important;
   box-shadow: 0 6px 20px rgba(56, 189, 248, 0.35) !important;
   transform: scale(1.02);
-  transition: background-color 120ms ease, transform 120ms ease;
+  transition: none !important;
 }
 
 html.tv-mode aside button:focus *,
@@ -233,7 +233,8 @@ html.tv-mode aside button:active,
 html.tv-mode aside button:focus:not(.tv-focus) {
   outline: none !important;
   border-color: transparent !important;
-  box-shadow: none !important;
+  box-shadow: none !important; background-color: transparent !important;
+  transition: none !important;
 }
 
 /* Bold high-contrast white outline ring everywhere outside nav */

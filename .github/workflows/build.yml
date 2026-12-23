@@ -445,7 +445,8 @@ jobs:
               ensureAmazonIapListener();
               pendingRestoreCall = call;
               PurchasingService.getPurchaseUpdates(true);
-           }
+            }
+          }
           EOF
           npx cap sync
       - name: Build Signed Release APK

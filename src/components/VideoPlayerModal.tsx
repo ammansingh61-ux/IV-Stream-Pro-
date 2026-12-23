@@ -392,7 +392,14 @@ function resolveStreamConfig(
     return { effectiveRawUrl: rawUrl, engine: 'transcode' };
   }
   if (mode === 'mp4') {
-    return { effectiveRawUrl: rewriteStreamExtension(rawUrl, 'mp4'), engine: 'native' };
+    const keepVodExt =
+      itemType !== 'live' && (hasDirectMp4Ext || hasMkvOrLegacyExt);
+    return {
+      effectiveRawUrl: keepVodExt
+        ? rawUrl
+        : rewriteStreamExtension(rawUrl, 'mp4'),
+      engine: 'native',
+    };
   }
   if (mode === 'mpegts') {
     return {
@@ -408,7 +415,10 @@ function resolveStreamConfig(
       engine: shaka.Player.isBrowserSupported() ? 'shaka' : Hls.isSupported() ? 'hls' : 'native',
     };
   }
-  if (mode === 'hls' || (itemType === 'live' && forceHlsForLive && mode === 'auto')) {
+    if (
+    itemType === 'live' &&
+    (mode === 'hls' || (forceHlsForLive && mode === 'auto'))
+  ) {
     return {
       effectiveRawUrl: hasM3u8Ext ? rawUrl : rewriteStreamExtension(rawUrl, 'm3u8'),
       engine: Hls.isSupported() ? 'hls' : 'native',
@@ -418,7 +428,10 @@ function resolveStreamConfig(
   // Secondary Engine (Shaka Adaptive + Server FFmpeg Remux / VLC-header mode)
   if (enginePref === 'secondary') {
     if (hasMkvOrLegacyExt) {
-      return { effectiveRawUrl: rawUrl, engine: 'transcode' };
+      return {
+        effectiveRawUrl: rawUrl,
+        engine: Capacitor.isNativePlatform() ? 'native' : 'transcode',
+      };
     }
     if ((hasM3u8Ext || hasMpdExt || itemType === 'live') && !hasTsExt && !isExtensionlessLive) {
       ensureShakaSetup();

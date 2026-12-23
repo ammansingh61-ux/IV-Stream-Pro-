@@ -79,7 +79,14 @@ function getRows(root: HTMLElement, exclude?: HTMLElement | null): HTMLElement[]
   const rows: { midY: number; items: HTMLElement[] }[] = [];
   for (const { el, rect } of sorted) {
     const midY = rect.top + rect.height / 2;
-    const match = rows.find((r) => Math.abs(r.midY - midY) < 44);
+      const match = rows.find((r) => {
+        if (Math.abs(r.midY - midY) >= 44) return false;
+        return r.items.every((other) => {
+          const o = other.getBoundingClientRect();
+          const horizOverlap = Math.min(o.right, rect.right) - Math.max(o.left, rect.left);
+          return horizOverlap <= Math.min(o.width, rect.width) * 0.4;
+        });
+      });
     if (match) match.items.push(el);
     else rows.push({ midY, items: [el] });
   }

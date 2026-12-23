@@ -122,9 +122,27 @@ function moveInRows(
   const row = rows[rowIdx];
   const colIdx = row.indexOf(active);
 
-  if (dir === 'ArrowRight') {
-    setTvFocus(row[Math.min(colIdx + 1, row.length - 1)]);
-  } else if (dir === 'ArrowLeft') {
+    if (dir === 'ArrowRight') {
+      if (colIdx + 1 < row.length) {
+        setTvFocus(row[colIdx + 1]);
+      } else if (active.closest('[data-tv-categories]')) {
+        const a = active.getBoundingClientRect();
+        const aMidY = (a.top + a.bottom) / 2;
+        const candidates = rows
+          .flat()
+          .filter((el) => !el.closest('[data-tv-categories]'))
+          .filter((el) => el.getBoundingClientRect().left >= a.right - 8);
+        candidates.sort((x, y) => {
+          const rx = x.getBoundingClientRect();
+          const ry = y.getBoundingClientRect();
+          const dy =
+            Math.abs((rx.top + rx.bottom) / 2 - aMidY) -
+            Math.abs((ry.top + ry.bottom) / 2 - aMidY);
+          return Math.abs(dy) > 24 ? dy : rx.left - ry.left;
+        });
+        if (candidates[0]) setTvFocus(candidates[0]);
+      }
+    } else if (dir === 'ArrowLeft') {
     if (colIdx > 0) {
       setTvFocus(row[colIdx - 1]);
     } else if (sidebar) {
@@ -239,7 +257,30 @@ export function initTvSpatialNavigation(): void {
     },
     true
   );
+  let lastNonOverlayEl: HTMLElement | null = null;
 
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || el === document.body) return;
+      if (!el.closest('[role="dialog"], [aria-modal="true"]')) {
+        lastNonOverlayEl = el;
+      }
+    },
+    true
+  );
+
+  window.addEventListener('keyup', (e) => {
+    if (e.key !== 'Escape' && e.key !== 'Backspace' && e.key !== 'GoBack') return;
+    window.setTimeout(() => {
+      const active = document.activeElement as HTMLElement | null;
+      const lostFocus = !active || active === document.body || !active.isConnected;
+      if (lostFocus && lastNonOverlayEl && lastNonOverlayEl.isConnected) {
+        setTvFocus(lastNonOverlayEl);
+      }
+    }, 60);
+  });
   window.addEventListener(
     'keyup',
     (e: KeyboardEvent) => {

@@ -44,7 +44,7 @@ jobs:
           python3 -c '
           import re
           g = open("android/app/build.gradle").read()
-            deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"androidx.media3:media3-ui:1.4.1\"\n    implementation \"com.amazon.device:amazon-appstore-sdk:3.0.9\""
+          deps = "implementation \"androidx.media3:media3-exoplayer:1.4.1\"\n    implementation \"androidx.media3:media3-exoplayer-hls:1.4.1\"\n    implementation \"androidx.media3:media3-ui:1.4.1\"\n    implementation \"com.amazon.device:amazon-appstore-sdk:3.0.9\""
           open("android/app/build.gradle", "w").write(g.replace("implementation project(\x27:capacitor-android\x27)", "implementation project(\x27:capacitor-android\x27)\n    " + deps))
           p = "android/app/src/main/AndroidManifest.xml"
           ms = open(p).read()

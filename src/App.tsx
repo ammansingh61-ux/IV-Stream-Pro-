@@ -247,10 +247,11 @@ export default function App() {
   const showTvSidebar =
     (settings.interfaceLayout || 'modern_glass') === 'tivimate_grid' || isAutoTvMode;
   const interfaceLayout: AppInterfaceLayout =
-     isTV && !layoutExplicit
+    isTV && !layoutExplicit
       ? 'tivimate_grid'
-      : settings.interfaceLayout || 'modern_glass';
-
+      : !isTV && !layoutExplicit
+        ? 'cinema_netflix'
+        : settings.interfaceLayout || 'cinema_netflix';
   useEffect(() => {
     document.documentElement.classList.toggle('tv-device', isAutoTvMode);
     return () => {

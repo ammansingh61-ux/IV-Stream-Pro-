@@ -248,9 +248,9 @@ html.tv-mode [data-tv-categories] button:focus,
 html.tv-mode [data-tv-categories] button:focus-visible,
 html.tv-mode [data-tv-categories] .tv-focus {
   outline: none !important;
-  background-color: #f8fafc !important;
+  background-color: #38bdf8 !important;
   color: #06070a !important;
-  box-shadow: 0 8px 22px rgba(255, 255, 255, 0.28) !important;
+  box-shadow: 0 8px 22px rgba(56, 189, 248, 0.35) !important;
   transform: scale(1.02);
 }
 

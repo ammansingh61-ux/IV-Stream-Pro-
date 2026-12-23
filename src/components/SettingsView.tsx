@@ -323,7 +323,7 @@ document.querySelector('main')?.scrollTo(0, savedY);
     modification.categoryOrder.forEach((id, i) => orderIdx.set(id, i));
     const pinnedSet = new Set(modification.pinnedCategoryIds);
 
-    return [...activePlaylist.categories].sort((a, b) => {
+return [...(activePlaylist?.categories ?? [])].sort((a, b) => {
       const aPinned = pinnedSet.has(a.id) ? 0 : 1;
       const bPinned = pinnedSet.has(b.id) ? 0 : 1;
       if (aPinned !== bPinned) return aPinned - bPinned;
@@ -334,7 +334,7 @@ document.querySelector('main')?.scrollTo(0, savedY);
       if (bOrder !== undefined) return 1;
       return a.name.localeCompare(b.name);
     });
-  }, [activePlaylist.categories, modification.categoryOrder, modification.pinnedCategoryIds]);
+  }, [activePlaylist?.categories, modification.categoryOrder, modification.pinnedCategoryIds]);
 
   const filteredCategories = useMemo(() => {
     const q = groupFilterQuery.trim().toLowerCase();

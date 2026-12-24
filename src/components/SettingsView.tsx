@@ -155,49 +155,34 @@ export function SettingsView({
     const sectionScrollRef = useRef<Record<string, number>>({});
   const prevSectionRef = useRef<string>(section);
 
-  useEffect(() => {
-    const getScroller = (): HTMLElement => {
-      let el = document.querySelector<HTMLElement>('[data-settings-section]')?.parentElement ?? null;
-      while (el) {
-        const oy = getComputedStyle(el).overflowY;
-        if (oy === 'auto' || oy === 'scroll') return el;
-        el = el.parentElement;
-      }
-      return (document.scrollingElement as HTMLElement) || document.documentElement;
+useEffect(() => {
+  const scrollers = Array.from(document.querySelectorAll<HTMLElement>('div, main, section')).filter((el) => {
+    const oy = getComputedStyle(el).overflowY;
+    return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight;
+  });
+  const root = (document.scrollingElement as HTMLElement) || document.documentElement;
+  const all = [...scrollers, root];
+  const prev = prevSectionRef.current;
+  if (prev !== section) {
+    prevSectionRef.current = section;
+    const targetY = section === 'overview' ? (sectionScrollRef.current.overview ?? 0) : 0;
+    const apply = () => {
+      all.forEach((el) => { el.scrollTop = targetY; });
+      window.scrollTo(0, targetY);
     };
-    const scroller = getScroller();
-    const prev = prevSectionRef.current;
-    if (prev !== section) {
-      prevSectionRef.current = section;
-      const targetY = section === 'overview' ? (sectionScrollRef.current.overview ?? 0) : 0;
-      requestAnimationFrame(() => {
-        scroller.scrollTop = targetY;
-        window.scrollTo(0, targetY);
-      });
-    }
-    const onScroll = () => {
-      sectionScrollRef.current[section] = scroller.scrollTop || window.scrollY;
-    };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      scroller.removeEventListener('scroll', onScroll);
-      window.removeEventListener('scroll', onScroll);
-    };
-  }, [section]);
-  useEffect(() => {
-  if (!isTvMode) return;
-  const prev = sessionStorage.getItem('imstream_settings_prev');
-  sessionStorage.setItem('imstream_settings_prev', section);
-  if (section === 'overview' && prev && prev !== 'overview') {
-    window.requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(
-        `[data-settings-section="${prev}"]`
-      );
-      el?.focus();
+    requestAnimationFrame(() => {
+      apply();
+      setTimeout(apply, 50);
     });
   }
-}, [section, isTvMode]);
+  const onScroll = (e: Event) => {
+    const t = e.target as HTMLElement | Document;
+    const y = t instanceof HTMLElement ? t.scrollTop : (root.scrollTop || window.scrollY);
+    if (section === 'overview' && y > 0) sectionScrollRef.current.overview = y;
+  };
+  document.addEventListener('scroll', onScroll, { passive: true, capture: true });
+  return () => document.removeEventListener('scroll', onScroll, true);
+}, [section]);
     useEffect(() => {
     if (!onRegisterBackHandler) return;
 

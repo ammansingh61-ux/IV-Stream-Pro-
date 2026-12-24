@@ -294,7 +294,7 @@ export function HeaderBar({
               type="button"
               onClick={() => onOpenConnectModal('manage')}
               aria-label="Manage playlists and connection settings"
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#131620] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-white/20 hover:bg-[#191D2A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="inline-flex md:hidden min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#131620] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-white/20 hover:bg-[#191D2A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <SlidersHorizontal className="h-4 w-4 text-slate-300" />
               <span className="hidden sm:inline">Sources</span>

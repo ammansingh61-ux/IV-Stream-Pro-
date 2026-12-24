@@ -473,7 +473,11 @@ jobs:
                 .resize(150, 150, { fit: "contain" })
                 .toBuffer();
  
-           const banner = await sharp("assets/icon-only.png").trim().resize(320, 180, { fit: "fill" }).png().toBuffer();
+            const banner = await sharp("assets/icon-only.png")
+              .trim({ threshold: 50 })
+              .resize(320, 180, { fit: "cover", position: "center" })
+              .png()
+              .toBuffer();
               fs.writeFileSync(path.join(outDir, "tv_banner.png"), banner);
               const splashBg = await sharp("assets/icon-only.png")
                 .resize(1920, 1080, { fit: "cover" })

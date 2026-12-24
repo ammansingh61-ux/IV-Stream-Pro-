@@ -405,11 +405,14 @@ const filteredCategories = useMemo(() => {
   };
 
   const moveCategory = (catId: string, direction: -1 | 1) => {
-    const ids = orderedCategories.map((c) => c.id);
-    const idx = ids.indexOf(catId);
-    const targetIdx = idx + direction;
-    if (idx === -1 || targetIdx < 0 || targetIdx >= ids.length) return;
-    const next = [...ids];
+    const visibleIds = filteredCategories.map((c) => c.id);
+    const visibleIdx = visibleIds.indexOf(catId);
+    const neighborId = visibleIds[visibleIdx + direction];
+    if (visibleIdx === -1 || !neighborId) return;
+    const next = orderedCategories.map((c) => c.id);
+    const idx = next.indexOf(catId);
+    const targetIdx = next.indexOf(neighborId);
+    if (idx === -1 || targetIdx === -1) return;
     [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
     onUpdateModification({
       ...modification,

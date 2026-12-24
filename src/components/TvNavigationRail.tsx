@@ -105,7 +105,6 @@ export function TvNavigationRail({
         <button
           type="button"
           tabIndex={0}
-          aria-current={settingsOpen ? 'page' : undefined}
           onClick={onOpenSettings}
           title="Settings"
           className={`w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium transition-all focus:outline-none ${

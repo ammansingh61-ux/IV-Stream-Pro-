@@ -73,7 +73,6 @@ export function TvNavigationRail({
                 key={item.id}
                 type="button"
                 tabIndex={0}
-                aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
                 title={item.label}
                     className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none focus:bg-white focus:text-slate-950 ${
@@ -95,12 +94,12 @@ export function TvNavigationRail({
         <button
           type="button"
           tabIndex={0}
-          onClick={() => onOpenConnectModal('manage')}
-          title="Manage Sources"
-          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none"
+          onClick={() => onSelectTab('home')}
+          title="My List"
+          className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none focus:bg-white focus:text-slate-950"
         >
-          <SlidersHorizontal className="h-4 w-4 shrink-0" />
-          <span className="truncate">Sources</span>
+          <span className="text-base leading-none shrink-0">★</span>
+          <span className="truncate">My List</span>
         </button>
 
         <button

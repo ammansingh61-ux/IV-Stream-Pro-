@@ -23,4 +23,24 @@ if (Capacitor.isNativePlatform()) {
   }
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+import { Component, type ReactNode } from 'react';
+
+class CrashBox extends Component<{ children: ReactNode }, { msg: string | null }> {
+  state = { msg: null as string | null };
+  static getDerivedStateFromError(err: Error) {
+    return { msg: `${err.name}: ${err.message}\n${err.stack ?? ''}` };
+  }
+  render() {
+    if (this.state.msg) {
+      return <pre style={{ padding: 20, color: '#f87171', fontSize: 12, whiteSpace: 'pre-wrap' }}>{this.state.msg}</pre>;
+    }
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById('root')!).render(
+  <CrashBox>
+    <App />
+  </CrashBox>
+);
+

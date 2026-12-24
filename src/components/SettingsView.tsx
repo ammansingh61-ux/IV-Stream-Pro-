@@ -577,16 +577,16 @@ return [...(activePlaylist?.categories ?? [])].sort((a, b) => {
                         : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
                     }`}
                   >
-                    {licenseStatus.statusLabel}
+{licenseStatus?.statusLabel ?? 'Free'}
                   </span>
                   <p className="text-xs text-slate-400">
-                    {licenseStatus.isProUnlocked
+{licenseStatus?.isProUnlocked
                       ? 'All layouts, unlimited sources, and updates unlocked for life.'
                       : 'Unlock iMStream Lifetime for $6.99 (valid on up to 3 devices) or enter your key now.'}
                   </p>
                 </div>
               </div>
-              {!licenseStatus.isProUnlocked && (
+{!licenseStatus?.isProUnlocked && (
                 <button
                   type="button"
                   onClick={onOpenUpgradeGate}

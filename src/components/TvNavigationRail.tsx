@@ -36,7 +36,8 @@ export function TvNavigationRail({
   onOpenConnectModal,
   onOpenSettings,
   onOpenMyList,
-}: TvNavigationRailProps) {
+}: TvNavigationRailProps) { 
+  return (
     <aside
       data-tv-zone="sidebar"
       aria-label="TV Vertical Navigation Rail"

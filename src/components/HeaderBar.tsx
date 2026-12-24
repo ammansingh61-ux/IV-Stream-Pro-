@@ -98,7 +98,7 @@ export function HeaderBar({
               type="button"
               tabIndex={0}
               onClick={() => onOpenConnectModal('xtream')}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 text-xs sm:text-sm font-bold text-slate-950 hover:bg-sky-400"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs sm:text-sm font-semibold text-white/90 transition hover:bg-white/15 focus:border-white focus:bg-white focus:text-slate-950 focus:outline-none"
             >
               <Plus className="h-4 w-4" />
               <span>Add Source</span>
@@ -165,7 +165,7 @@ export function HeaderBar({
               type="button"
               onClick={() => onOpenConnectModal('xtream')}
               aria-label="Add source"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs font-semibold text-white/90 whitespace-nowrap transition hover:bg-white/15 focus:border-white focus:bg-white focus:text-slate-950 focus:outline-none"
             >
               <Plus className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Add Source</span>

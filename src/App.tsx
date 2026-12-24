@@ -1825,13 +1825,25 @@ export default function App() {
 
   const handleUpdateNow = useCallback(async () => {
     if (!updateModalInfo || isDownloadingUpdate) return;
+    const sha = updateModalInfo.webSha;
     setUpdateInstallError(null);
+    setUpdateModalInfo(null);
     setIsDownloadingUpdate(true);
+    setUpdateProgress(5);
+    const timer = window.setInterval(() => {
+      setUpdateProgress((prev) =>
+        prev === null ? 5 : prev < 92 ? Math.min(92, prev + 7) : prev
+      );
+    }, 350);
     try {
-      await applyInstantWebUpdate(updateModalInfo.webSha);
+      await applyInstantWebUpdate(sha);
+      setUpdateProgress(100);
     } catch (err: any) {
       const detail = err?.message || (typeof err === 'string' ? err : JSON.stringify(err));
       setUpdateInstallError(`Update failed: ${detail || 'Unknown error'}`);
+      setUpdateProgress(null);
+    } finally {
+      window.clearInterval(timer);
       setIsDownloadingUpdate(false);
     }
   }, [isDownloadingUpdate, updateModalInfo]);

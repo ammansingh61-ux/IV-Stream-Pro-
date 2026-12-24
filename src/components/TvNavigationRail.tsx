@@ -17,6 +17,7 @@ interface TvNavigationRailProps {
   onOpenSearch: () => void;
   onOpenConnectModal: (tab?: 'xtream' | 'm3u_url' | 'm3u_file' | 'manage') => void;
   onOpenSettings: () => void;
+  onOpenMyList?: () => void;
 }
 
 const RAIL_TABS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
@@ -34,8 +35,8 @@ export function TvNavigationRail({
   onSelectTab,
   onOpenConnectModal,
   onOpenSettings,
+  onOpenMyList,
 }: TvNavigationRailProps) {
-  return (
     <aside
       data-tv-zone="sidebar"
       aria-label="TV Vertical Navigation Rail"
@@ -94,7 +95,7 @@ export function TvNavigationRail({
         <button
           type="button"
           tabIndex={0}
-          onClick={() => onSelectTab('home')}
+          onClick={() => onOpenMyList?.()}
           title="My List"
           className="w-full min-h-[44px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/8 hover:text-white focus:outline-none focus:bg-white focus:text-slate-950"
         >

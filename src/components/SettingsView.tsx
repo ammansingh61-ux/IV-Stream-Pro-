@@ -170,10 +170,25 @@ useEffect(() => {
       all.forEach((el) => { el.scrollTop = targetY; });
       window.scrollTo(0, targetY);
     };
-    requestAnimationFrame(() => {
-      apply();
-      setTimeout(apply, 50);
-    });
+      requestAnimationFrame(() => {
+        apply();
+        setTimeout(() => {
+          apply();
+          if (section === 'overview' && prev !== 'overview') {
+            const label = sectionTitleMap[prev as SettingsSection];
+            const buttons = Array.from(
+              document.querySelectorAll<HTMLButtonElement>('button')
+            );
+            const match = label
+              ? buttons.find((b) => b.textContent?.includes(label))
+              : undefined;
+            const fallback = buttons.find(
+              (b) => b.getAttribute('aria-label') === 'Exit Settings'
+            );
+            (match ?? fallback)?.focus({ preventScroll: true });
+          }
+        }, 60);
+      });
   }
   const onScroll = (e: Event) => {
     const t = e.target as HTMLElement | Document;
@@ -499,7 +514,7 @@ const filteredCategories = useMemo(() => {
     diagnostics: 'Diagnostics & Error Logs',
     custom_groups: 'Custom Live TV Groups',
     groups_custom: 'Groups Customizations',
-    unhide_channels: 'Un-Hide Channels',
+    unhide_channels: 'Hidden Channels',
     unhide_sports: 'Un-Hide Sports & Leagues',
   };
   
@@ -507,9 +522,9 @@ const filteredCategories = useMemo(() => {
         <div
       className={`w-full px-4 pt-0 sm:px-6 space-y-6 ${
         isTvMode
-          ? 'max-w-none md:px-8 md:pt-6 md:pb-12'
+          ? 'max-w-none md:px-8 md:pt-6 md:pb-28'
           : 'max-w-4xl md:max-w-none mx-auto'
-      } ${isNative ? 'pb-36' : 'pb-28 md:pb-14'}`}
+      } ${isNative ? 'pb-36' : 'pb-28 md:pb-24'}`}
     >
       {/* Sticky Breadcrumb & Exit Header */}
       <div className="sticky top-0 z-30 -mx-4 mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/95 px-4 pb-3 pt-[calc(env(safe-area-inset-top,24px)+8px)]

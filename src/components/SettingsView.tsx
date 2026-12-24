@@ -505,21 +505,7 @@ return [...(activePlaylist?.categories ?? [])].sort((a, b) => {
     unhide_channels: 'Un-Hide Channels',
     unhide_sports: 'Un-Hide Sports & Leagues',
   };
-
-    const [debugErr, setDebugErr] = useState<string | null>(null);
-useEffect(() => {
-  const onErr = (e: ErrorEvent) => setDebugErr(`${e.message} (${e.filename}:${e.lineno})`);
-  const onRej = (e: PromiseRejectionEvent) => setDebugErr(String(e.reason));
-  window.addEventListener('error', onErr);
-  window.addEventListener('unhandledrejection', onRej);
-  return () => {
-    window.removeEventListener('error', onErr);
-    window.removeEventListener('unhandledrejection', onRej);
-  };
-}, []);
-if (debugErr) {
-  return <pre className="p-6 text-xs text-red-400 whitespace-pre-wrap">{debugErr}</pre>;
-}
+  
       return (
         <div
       className={`w-full px-4 pt-0 sm:px-6 space-y-6 ${

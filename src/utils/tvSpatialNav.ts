@@ -206,7 +206,13 @@ function handleArrow(dir: Dir) {
 
   const sidebar = getSidebar();
   const content = getContent();
-  const active = currentEl && isVisible(currentEl) ? currentEl : null;
+  const focused = document.activeElement as HTMLElement | null;
+  const active =
+    focused && focused !== document.body && isVisible(focused)
+      ? focused
+      : currentEl && isVisible(currentEl)
+        ? currentEl
+        : null;
 
   if (!active) {
     const activeNav =

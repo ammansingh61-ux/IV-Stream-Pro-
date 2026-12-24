@@ -272,6 +272,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>(() => settings.startupTab || 'home');
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+    const [myListOpen, setMyListOpen] = useState(false);
+  const [myListFilter, setMyListFilter] = useState<
+    'all' | 'live' | 'movie' | 'series'
+  >('all');
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSection>('overview');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');

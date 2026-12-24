@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { ChevronDown, Plus, Search, Settings, SlidersHorizontal } from 'lucide-react';
 import type { AppInterfaceLayout, NavTab, PlaylistProfile } from '../types/iptv';
+import { getLicenseStatus } from '../services/licenseService';
 
 interface HeaderBarProps {
   activeTab: NavTab;
@@ -36,6 +37,18 @@ export function HeaderBar({
   hasLeftSidebar = false,
 }: HeaderBarProps) {
   const isNative = Capacitor.isNativePlatform();
+    const isPro = (() => {
+    try {
+      return Boolean(getLicenseStatus()?.isProUnlocked);
+    } catch {
+      return false;
+    }
+  })();
+  const proBadge = isPro ? (
+    <span className="ml-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300 align-middle">
+      PRO
+    </span>
+  ) : null;
 
   // Compact Top Utility Strip when left vertical TV sidebar is active
   if (hasLeftSidebar || interfaceLayout === 'tivimate_grid') {
@@ -118,6 +131,7 @@ export function HeaderBar({
             <span>
               iM<span className="text-rose-500">Stream</span>
             </span>
+            {proBadge}
           </button>
 
           <nav className="hidden md:flex items-center gap-6" aria-label="Cinema Navigation">
@@ -191,6 +205,7 @@ export function HeaderBar({
           <span>
             iM<span className="text-sky-400">Stream</span>
           </span>
+          {proBadge}
         </button>
 
         <nav className="hidden md:flex items-center gap-7" aria-label="Primary Navigation">

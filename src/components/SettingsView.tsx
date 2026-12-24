@@ -666,35 +666,29 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
 
           {/* Playlists Modifications Group (Screenshot 2) */}
           <section className="space-y-2.5">
-            <h2 className="px-1 text-sm font-medium text-slate-400">
-              Playlists Modifications
-            </h2>
-            <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
-              {[
-                {
-                  id: 'custom_groups' as SettingsSection,
-                  title: 'Custom Live TV Groups',
-                  subtitle: `Create & organize custom channel groups (${modification?.customGroups?.length ?? 0})`,
-                  icon: ListChecks,
-                },
-                {
-                  id: 'groups_custom' as SettingsSection,
-                  title: 'Groups Customizations',
-                  subtitle: `Hide, reorder & pin groups (${modification?.pinnedCategoryIds?.length ?? 0} pinned · ${modification?.hiddenCategoryIds?.length ?? 0} hidden)`,
-                  icon: Folder,
-                },
-                {
-                  id: 'unhide_channels' as SettingsSection,
-                  title: 'Un-Hide Channels',
-                  subtitle: `Restore hidden channels (${hiddenChannels?.length ?? 0} hidden)`,
-                  icon: Tv,
-                },
-                {
-                  id: 'unhide_sports' as SettingsSection,
-                  title: 'Un-Hide Sports and Leagues',
-                  subtitle: `Restore hidden sports channels (${hiddenSportsItems?.length ?? 0} hidden)`,
-                  icon: Trophy,
-                },
+       <h2 className="px-1 text-sm font-medium text-slate-400">
+        Playlist Modifications
+      </h2>
+      <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
+        {[
+          {
+            id: 'custom_groups' as SettingsSection,
+            title: 'Custom Live TV Groups',
+            subtitle: `Create & organize custom groups (${modification?.customGroups?.length ?? 0})`,
+            icon: ListChecks,
+          },
+          {
+            id: 'groups_custom' as SettingsSection,
+            title: 'Groups Customizations',
+            subtitle: `${modification?.pinnedCategoryIds?.length ?? 0} pinned · ${modification?.hiddenCategoryIds?.length ?? 0} hidden`,
+            icon: Folder,
+          },
+          {
+            id: 'unhide_channels' as SettingsSection,
+            title: 'Hidden Channels',
+            subtitle: `Restore hidden channels & sports (${(hiddenChannels?.length ?? 0) + (hiddenSportsItems?.length ?? 0)})`,
+            icon: Tv,
+          },
               ].map((row) => {
                 const Icon = row.icon;
                 return (

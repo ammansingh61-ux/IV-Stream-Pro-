@@ -341,6 +341,7 @@ export default function App() {
   const [updateModalInfo, setUpdateModalInfo] = useState<AppReleaseUpdate | null>(null);
   const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false);
   const [updateInstallError, setUpdateInstallError] = useState<string | null>(null);
+    const [updateProgress, setUpdateProgress] = useState<number | null>(null);
   const [appToast, setAppToast] = useState<{
     message: string;
     variant: 'success' | 'error';

@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { initDiagnostics } from './services/diagnosticService';
 import { detectIsTVDevice } from './utils/device';
 import { initTvSpatialNavigation } from './utils/tvSpatialNav';
@@ -9,8 +10,8 @@ import App from './App.tsx';
 import './index.css';
 
 initDiagnostics();
-
-if (Capacitor.isNativePlatform()) {
+  if (Capacitor.isNativePlatform()) {
+  CapacitorUpdater.notifyAppReady().catch(() => {});
   const isTv = detectIsTVDevice();
   if (isTv) {
     StatusBar.hide().catch(() => {});

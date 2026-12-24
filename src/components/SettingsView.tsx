@@ -562,7 +562,7 @@ return [...(activePlaylist?.categories ?? [])].sort((a, b) => {
               <div className="flex items-center gap-4 min-w-0">
                 <div
                   className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                    licenseStatus.isProUnlocked
+                licenseStatus?.isProUnlocked
                       ? 'bg-emerald-500/15 text-emerald-400'
                       : 'bg-amber-500/15 text-amber-400'
                   }`}
@@ -572,7 +572,7 @@ return [...(activePlaylist?.categories ?? [])].sort((a, b) => {
                 <div className="min-w-0 space-y-1">
                   <span
                     className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-semibold ${
-                      licenseStatus.isProUnlocked
+                      licenseStatus?.isProUnlocked
                         ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
                         : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
                     }`}

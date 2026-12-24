@@ -2063,6 +2063,7 @@ export default function App() {
             onOpenSearch={() => setSearchOpen(true)}
             onOpenConnectModal={(tab = 'xtream') => setConnectModalTab(tab)}
             onOpenSettings={() => { setSettingsInitialSection('overview'); setSettingsOpen(true); }}
+            onOpenMyList={() => setMyListOpen(true)}
           />
         )}
 
@@ -2230,7 +2231,116 @@ export default function App() {
           onClose={() => setSearchOpen(false)}
         />
       )}
+      {myListOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="My List"
+          className="fixed inset-0 z-50 flex flex-col bg-[#080A10]/95 p-5 md:p-8 overflow-y-auto"
+        >
+          <div className="mx-auto w-full max-w-6xl space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl md:text-2xl font-bold text-white">
+                ★ My List
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMyListOpen(false)}
+                className="min-h-[40px] rounded-xl border border-white/15 bg-white/10 px-4 text-sm font-semibold text-white/90 transition hover:bg-white/15 focus:border-white focus:bg-white focus:text-slate-950 focus:outline-none"
+              >
+                Close
+              </button>
+            </div>
 
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'live', label: 'Live' },
+                  { id: 'movie', label: 'Movies' },
+                  { id: 'series', label: 'Shows' },
+                ] as const
+              ).map((tab) => {
+                const active = myListFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setMyListFilter(tab.id)}
+                    className={`min-h-[38px] rounded-xl border px-3.5 text-xs sm:text-sm font-semibold transition focus:border-white focus:bg-white focus:text-slate-950 focus:outline-none ${
+                      active
+                        ? 'border-white/40 bg-white/20 text-white'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {(() => {
+              const savedItems = items.filter(
+                (item) =>
+                  favorites.has(item.id) &&
+                  (myListFilter === 'all' || item.type === myListFilter)
+              );
+              if (savedItems.length === 0) {
+                return (
+                  <p className="py-12 text-center text-sm text-slate-400">
+                    No saved items in this tab yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pb-10">
+                  {savedItems.map((item) => {
+                    const title =
+                      (item as { title?: string; name?: string }).title ||
+                      (item as { name?: string }).name ||
+                      'Untitled';
+                    const kindLabel =
+                      item.type === 'live'
+                        ? 'Live'
+                        : item.type === 'movie'
+                          ? 'Movie'
+                          : 'Show';
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 p-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMyListOpen(false);
+                            if (item.type === 'live') handlePlayMedia(item);
+                            else setDetailItem(item);
+                          }}
+                          className="min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/10 focus:bg-white focus:text-slate-950 focus:outline-none"
+                        >
+                          <div className="truncate text-sm font-semibold">
+                            {title}
+                          </div>
+                          <div className="text-xs opacity-70">{kindLabel}</div>
+                        </button>
+                        <button
+                          type="button"
+                          title="Remove from My List"
+                          onClick={() => handleToggleFavorite(item.id)}
+                          className="min-h-[36px] min-w-[36px] shrink-0 rounded-lg border border-white/15 bg-white/10 text-sm text-amber-300 transition hover:bg-white/20 focus:border-white focus:bg-white focus:text-slate-950 focus:outline-none"
+                        >
+                          ★
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
       {detailItem && (
         <MediaDetailModal
           item={detailItem}

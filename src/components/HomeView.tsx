@@ -335,7 +335,10 @@ export function HomeView({
                   )}
                 </div>
                 <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white">
-                  {currentFeatured.title}
+                  {String(currentFeatured.title ?? '').replace(
+                  /\s*\.?\s*\(\s*(?:4K|UHD|FHD|HD)\s*\)\s*$/i,
+                  ''
+                )}
                 </h1>
                 {currentFeatured.plot && (
                   <p className="text-sm sm:text-base text-slate-200 line-clamp-3">

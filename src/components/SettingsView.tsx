@@ -1663,7 +1663,14 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
         <div className="space-y-4">
           {(() => {
             const isSports = section === 'unhide_sports';
-            const list = isSports ? hiddenSportsItems : hiddenChannels;
+const list = Array.from(
+  new Map(
+    [...(hiddenChannels ?? []), ...(hiddenSportsItems ?? [])].map((item) => [
+      item.id,
+      item,
+    ])
+  ).values()
+);
             return list.length === 0 ? (
               <div className="rounded-3xl border border-white/8 bg-[#12141B] p-8 text-center text-sm text-slate-400">
                 No hidden {isSports ? 'sports channels' : 'channels'} right now. You can hide any channel directly from the channel list.

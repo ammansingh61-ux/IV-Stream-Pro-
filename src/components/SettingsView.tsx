@@ -565,14 +565,17 @@ const filteredCategories = useMemo(() => {
                 </div>
                 <div className="min-w-0 space-y-1">
                   <span
-                    className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-semibold ${
-                      licenseStatus?.isProUnlocked
-                        ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
-                        : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
-                    }`}
-                  >
-{licenseStatus?.statusLabel ?? 'Free'}
-                  </span>
+  className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold leading-snug ${
+    licenseStatus?.isProUnlocked
+      ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+      : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+  }`}
+>
+  {String(licenseStatus?.statusLabel ?? 'Free')
+    .replace(/^Free Trial Active\s*\((.+)\)$/i, (_, t) =>
+      `Trial • ${t.replace(/\s*days?,?/i, 'd').replace(/\s*hours?/i, 'h').replace(/\s*remaining/i, ' left').replace(/\s+/g, ' ').trim()}`
+    )}
+</span>
                   <p className="text-xs text-slate-400">
 {licenseStatus?.isProUnlocked
                       ? 'All layouts, unlimited sources, and updates unlocked for life.'

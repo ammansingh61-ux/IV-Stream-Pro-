@@ -76,7 +76,7 @@ export function TvNavigationRail({
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
                 title={item.label}
-                className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none ${
+                    className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none focus:bg-white focus:text-slate-950 ${
                   active
                     ? 'bg-sky-500/20 text-sky-300 border border-sky-400/50'
                     : 'text-slate-300 hover:bg-white/8 hover:text-white'

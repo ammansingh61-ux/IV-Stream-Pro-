@@ -473,8 +473,16 @@ jobs:
                 .resize(150, 150, { fit: "contain" })
                 .toBuffer();
  
+            const meta = await sharp("assets/icon-only.png").metadata();
+            const cropW = Math.round(meta.width * 0.56);
+            const cropH = Math.round(meta.height * 0.88);
             const banner = await sharp("assets/icon-only.png")
-              .trim({ threshold: 50 })
+              .extract({
+                left: Math.round((meta.width - cropW) / 2),
+                top: Math.round((meta.height - cropH) / 2),
+                width: cropW,
+                height: cropH
+              })
               .resize(320, 180, { fit: "cover", position: "center" })
               .png()
               .toBuffer();

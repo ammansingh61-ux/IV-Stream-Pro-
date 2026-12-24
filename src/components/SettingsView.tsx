@@ -337,11 +337,20 @@ return [...(activePlaylist?.categories ?? [])].sort((a, b) => {
     });
   }, [activePlaylist?.categories, modification.categoryOrder, modification.pinnedCategoryIds]);
 
-  const filteredCategories = useMemo(() => {
-    const q = groupFilterQuery.trim().toLowerCase();
-    if (!q) return orderedCategories;
-    return orderedCategories.filter((c) => c.name.toLowerCase().includes(q));
-  }, [groupFilterQuery, orderedCategories]);
+const [groupTypeTab, setGroupTypeTab] = useState<'all' | 'live' | 'movies' | 'shows'>('all');
+
+const filteredCategories = useMemo(() => {
+  const q = groupFilterQuery.trim().toLowerCase();
+  return orderedCategories.filter((c) => {
+    const t = String(c.type ?? '').toLowerCase();
+    const isLive = t === 'live';
+    const isMovie = t === 'movie' || t === 'movies' || t === 'vod';
+    if (groupTypeTab === 'live' && !isLive) return false;
+    if (groupTypeTab === 'movies' && !isMovie) return false;
+    if (groupTypeTab === 'shows' && (isLive || isMovie)) return false;
+    return !q || c.name.toLowerCase().includes(q);
+  });
+}, [groupFilterQuery, groupTypeTab, orderedCategories]);
 
   const hiddenSet = useMemo(
     () => new Set(modification.hiddenChannelIds),
@@ -1437,6 +1446,32 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
               className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#12141B] pl-10 pr-4 text-sm text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
             />
           </div>
+          <div className="grid grid-cols-4 gap-2">
+  {(
+    [
+      { id: 'all', label: 'All' },
+      { id: 'live', label: 'Live' },
+      { id: 'movies', label: 'Movies' },
+      { id: 'shows', label: 'Shows' },
+    ] as const
+  ).map((tab) => {
+    const active = groupTypeTab === tab.id;
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        onClick={() => setGroupTypeTab(tab.id)}
+        className={`rounded-full border px-3 py-2 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-white ${
+          active
+            ? 'border-blue-500 bg-blue-600 text-white'
+            : 'border-white/10 bg-[#12141B] text-slate-300 hover:bg-white/5'
+        }`}
+      >
+        {tab.label}
+      </button>
+    );
+  })}
+</div>
 
           <div className="divide-y divide-white/8 overflow-hidden rounded-3xl border border-white/8 bg-[#12141B]">
             {filteredCategories.length === 0 ? (

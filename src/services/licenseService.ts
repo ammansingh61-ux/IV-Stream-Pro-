@@ -59,11 +59,20 @@ export function getOrInitializeTrialStart(): number {
   }
 }
 
+function readCookieValue(name: string): string | null {
+  const match = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith(`${name}=`));
+  if (!match) return null;
+  return decodeURIComponent(match.slice(name.length + 1));
+}
+
 export function isProUnlockedOnDevice(): boolean {
   try {
     return (
       localStorage.getItem(PRO_UNLOCKED_STORAGE_KEY) === 'true' ||
-      localStorage.getItem('imstream_lifetime_unlocked') === 'true'
+      localStorage.getItem('imstream_lifetime_unlocked') === 'true' ||
+      readCookieValue(PRO_UNLOCKED_STORAGE_KEY) === 'true'
     );
   } catch {
     return false;
@@ -72,7 +81,10 @@ export function isProUnlockedOnDevice(): boolean {
 
 export function getSavedLicenseKey(): string | null {
   try {
-    return localStorage.getItem(LICENSE_KEY_STORAGE_KEY);
+    return (
+      localStorage.getItem(LICENSE_KEY_STORAGE_KEY) ||
+      readCookieValue(LICENSE_KEY_STORAGE_KEY)
+    );
   } catch {
     return null;
   }
@@ -81,8 +93,10 @@ export function getSavedLicenseKey(): string | null {
 export function setProUnlocked(licenseKey?: string): void {
   try {
     localStorage.setItem(PRO_UNLOCKED_STORAGE_KEY, 'true');
+    document.cookie = `${PRO_UNLOCKED_STORAGE_KEY}=true; max-age=315360000; path=/`;
     if (licenseKey) {
       localStorage.setItem(LICENSE_KEY_STORAGE_KEY, licenseKey);
+      document.cookie = `${LICENSE_KEY_STORAGE_KEY}=${encodeURIComponent(licenseKey)}; max-age=315360000; path=/`;
     }
   } catch {
     // Ignore storage quota failure

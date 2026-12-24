@@ -2,7 +2,7 @@ import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 
 export const DEFAULT_CHECKOUT_URL = 'https://ammansingh.gumroad.com/l/ktlfno?wanted=true';
 export const DEFAULT_GUMROAD_PRODUCT_ID = 'RdYNSQNSLVqd9-2RgvCIwg==';
-export const DEFAULT_MASTER_UNLOCK_CODE = 'IMSTREAM-PRO-VIP';
+export const DEFAULT_MASTER_UNLOCK_CODE = '';
 
 export const TRIAL_START_STORAGE_KEY = 'imstream_trial_start';
 export const PRO_UNLOCKED_STORAGE_KEY = 'imstream_pro_unlocked';
@@ -197,10 +197,11 @@ export async function verifyAndActivateLicenseKey(
   }
 
   // 1. Check MASTER_UNLOCK_CODE (case-insensitive)
-  if (enteredKey.toUpperCase() === config.masterUnlockCode.trim().toUpperCase()) {
-    setProUnlocked(enteredKey.toUpperCase());
-    return { ok: true, message: 'Lifetime Pro Unlocked!' };
-  }
+    const masterCode = config.masterUnlockCode.trim().toUpperCase();
+    if (masterCode && enteredKey.toUpperCase() === masterCode) {
+      setProUnlocked(enteredKey.toUpperCase());
+      return { ok: true, message: 'Lifetime Pro Unlocked!' };
+    }
 
   // 2. Verify with Gumroad Licenses API
   try {

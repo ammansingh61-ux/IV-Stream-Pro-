@@ -65,7 +65,7 @@ export const CURRENT_APP_VERSION = '1.0.0';
 // ============================================================================
 export const CHECKOUT_URL = 'https://ammansingh.gumroad.com/l/ktlfno?wanted=true';
 export const GUMROAD_PRODUCT_ID = 'RdYNSQNSLVqd9-2RgvCIwg==';
-export const MASTER_UNLOCK_CODE = 'IMSTREAM-PRO-VIP';
+export const MASTER_UNLOCK_CODE = '';
 
 const STORAGE_KEYS = {
   playlists: 'velastream_playlists_v1',

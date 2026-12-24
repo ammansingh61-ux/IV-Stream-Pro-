@@ -229,17 +229,18 @@ export async function restoreProAccess(): Promise<{
   if (isProUnlockedOnDevice()) {
     return { unlocked: true, message: 'Lifetime Pro Unlocked!' };
   }
-  if (Capacitor.isNativePlatform() && typeof NativePlayer.restorePurchases === 'function') {
-    try {
-      const res = await NativePlayer.restorePurchases({ sku: AMAZON_PRO_SKU });
-      if (res?.unlocked) {
-        setProUnlocked('AMAZON-PRO-UNLOCK');
-        return { unlocked: true, message: 'Lifetime Pro Unlocked!' };
-      }
-    } catch {
-      // Ignore native billing unavailable
+const isFireDevice = /\bAFT[A-Z0-9]+\b|Amazon/i.test(navigator.userAgent);
+if (isFireDevice && Capacitor.isNativePlatform() && typeof NativePlayer.restorePurchases === 'function') {
+  try {
+    const res = await NativePlayer.restorePurchases({ sku: AMAZON_PRO_SKU });
+    if (res?.unlocked) {
+      setProUnlocked('AMAZON-PRO-UNLOCK');
+      return { unlocked: true, message: 'Lifetime Pro Unlocked!' };
     }
+  } catch {
+    // Ignore native billing unavailable
   }
+}
   return {
     unlocked: false,
     message: 'Enter your Gumroad license key to activate this device.',
@@ -250,16 +251,17 @@ export async function purchaseAmazonPro(): Promise<{
   ok: boolean;
   message: string;
 }> {
-  if (
-    !Capacitor.isNativePlatform() ||
-    typeof NativePlayer.purchaseEntitlement !== 'function'
-  ) {
-    return {
-      ok: false,
-      message: 'Amazon Appstore billing is only available in the installed app.',
-    };
-  }
-
+const isFireDevice = /\bAFT[A-Z0-9]+\b|Amazon/i.test(navigator.userAgent);
+if (
+  !isFireDevice ||
+  !Capacitor.isNativePlatform() ||
+  typeof NativePlayer.purchaseEntitlement !== 'function'
+) {
+  return {
+    ok: false,
+    message: 'Use Open Checkout in Browser or enter your Gumroad license key below.',
+  };
+}
   try {
     const res = await NativePlayer.purchaseEntitlement({
       sku: AMAZON_PRO_SKU,

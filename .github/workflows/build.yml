@@ -540,7 +540,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > android/app/imstream-release.jks
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease \
+          ./gradlew assembleRelease --stacktrace \
             -Pandroid.injected.signing.store.file="$PWD/app/imstream-release.jks" \
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \

@@ -318,10 +318,14 @@ useEffect(() => {
           'button:not([disabled]), [tabindex="0"]:not([disabled]), input:not([disabled]), select:not([disabled])'
         )
       );
-      const firstOption = candidates.find((el) => {
+      const visible = candidates.filter((el) => {
         const label = (el.textContent || el.getAttribute('title') || '').trim();
         return !/exit settings/i.test(label) && el.offsetParent !== null;
       });
+      const firstOption =
+        (section === 'overview'
+          ? visible.find((el) => /\bGeneral\b/i.test((el.textContent || '').trim()))
+          : undefined) || visible[0];
       firstOption?.focus();
     });
     return () => window.cancelAnimationFrame(id);
@@ -528,10 +532,10 @@ const filteredCategories = useMemo(() => {
     overview: 'Settings',
     general: 'General',
     playback: 'Playback',
-    vod: 'V.O.D Preferences',
+    vod: 'V.O.D',
     subtitles_epg: 'Subtitles & EPG Settings',
     behavior: 'App Behavior',
-    diagnostics: 'Diagnostics & Error Logs',
+    diagnostics: 'Diagnostics & Logs',
     custom_groups: 'Custom Live TV Groups',
     groups_custom: 'Groups Customizations',
     unhide_channels: 'Hidden Channels',

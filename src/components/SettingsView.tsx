@@ -880,7 +880,6 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
                     type="button"
                     tabIndex={0}
                     onClick={() => {
-                      if (isTvMode) return;
                       try {
                         localStorage.setItem('imstream_interface_layout', opt.id);
                         localStorage.setItem('imstream_layout_explicit', 'true');

@@ -76,7 +76,11 @@ export function TvNavigationRail({
                 key={item.id}
                 type="button"
                 tabIndex={0}
-                onClick={() => onSelectTab(item.id)}
+                onClick={(e) => {
+                  const btn = e.currentTarget;
+                  onSelectTab(item.id);
+                  window.requestAnimationFrame(() => btn.focus());
+                }}
                 title={item.label}
                 className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none ${
                   active

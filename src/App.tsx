@@ -2249,6 +2249,18 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="My List"
+                    onKeyDown={(e) => {
+            if (
+              e.key === 'Escape' ||
+              e.key === 'Backspace' ||
+              e.key === 'GoBack' ||
+              e.key === 'BrowserBack'
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              setMyListOpen(false);
+            }
+          }}
           className="fixed inset-0 z-50 flex flex-col bg-[#080A10]/95 p-5 md:p-8 overflow-y-auto"
         >
           <div className="mx-auto w-full max-w-6xl space-y-5">
@@ -2279,6 +2291,7 @@ export default function App() {
                   <button
                     key={tab.id}
                     type="button"
+                                        autoFocus={tab.id === 'all'}
                     onClick={() => setMyListFilter(tab.id)}
                     className={`min-h-[38px] rounded-xl border px-3.5 text-xs sm:text-sm font-semibold transition focus:border-white focus:bg-white focus:text-slate-950 focus:outline-none ${
                       active

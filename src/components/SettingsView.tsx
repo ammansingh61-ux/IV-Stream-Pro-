@@ -552,13 +552,14 @@ const filteredCategories = useMemo(() => {
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
-            onClick={() => {
-  if (section === 'overview' || initialSection !== 'overview') {
-    onClose();
-  } else {
-    setSection('overview');
-  }
-}}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    if (section === 'overview' || initialSection !== 'overview') {
+                      onClose();
+                    } else {
+                      setSection('overview');
+                    }
+                  }}
             aria-label={section === 'overview' ? 'Exit Settings' : 'Back to Settings Menu'}
             className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20"
           >
@@ -1424,7 +1425,7 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
                 No errors or warnings recorded in this session.
               </div>
             ) : (
-              <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
+                    <div tabIndex={0} className="max-h-96 overflow-y-auto space-y-2 pr-1 focus:outline-none focus:ring-1 focus:ring-white/40 rounded-2xl">
                 {diagnosticLogs.map((entry) => {
                   const badgeClass =
                     entry.level === 'error'

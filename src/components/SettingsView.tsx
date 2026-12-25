@@ -737,7 +737,7 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
                     key={row.id}
                     type="button"
                     onClick={() => setSection(row.id)}
-                    className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"
+                          className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-100 hover:bg-white/[0.03] active:bg-white/15"
                   >
                     <div className="flex items-center gap-4 min-w-0">
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">

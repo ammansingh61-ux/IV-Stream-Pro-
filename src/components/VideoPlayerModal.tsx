@@ -3723,7 +3723,7 @@ export function VideoPlayerModal({
       ref={containerRef}
       className={`fixed inset-0 z-40 flex flex-col text-white select-none ${
         Capacitor.isNativePlatform() && !multiViewOpen
-          ? 'bg-transparent'
+          ? isPortraitLayout ? 'bg-transparent pt-[max(env(safe-area-inset-top),28px)]' : 'bg-transparent'
           : isPortraitLayout ? 'bg-[#09090b] pt-[env(safe-area-inset-top)]' : 'bg-[#09090b]'
       }`}
       role="dialog"

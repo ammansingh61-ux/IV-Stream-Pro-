@@ -1315,7 +1315,7 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
       )}
 
       {section === 'diagnostics' && (
-        <div className="space-y-5">
+          <div className="space-y-5 pb-28">
           {/* System Status Card */}
           <div className="rounded-3xl border border-white/8 bg-[#12141B] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">

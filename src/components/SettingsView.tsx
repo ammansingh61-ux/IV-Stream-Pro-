@@ -956,7 +956,7 @@ className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 r
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h3 className="font-display text-base font-semibold text-white">
-                  In-App Updater (v{currentAppVersion})
+                      In-App Updater (v{import.meta.env.VITE_APP_VERSION || currentAppVersion})
                 </h3>
                 <p className="text-xs text-slate-400">
                   Check for the latest iMStream release and download APK updates directly.

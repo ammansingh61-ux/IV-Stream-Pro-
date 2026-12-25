@@ -2295,7 +2295,29 @@ export default function App() {
                   <button
                     key={tab.id}
                     type="button"
-                                        autoFocus={tab.id === 'all'}
+                    data-mylist-tab={tab.id}
+                    autoFocus={tab.id === 'all'}
+                    onKeyDown={(e) => {
+                      const order = ['all', 'live', 'movie', 'series'] as const;
+                      const idx = order.indexOf(tab.id);
+                      if (e.key === 'ArrowRight' && idx < order.length - 1) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        document
+                          .querySelector<HTMLElement>(
+                            `[data-mylist-tab="${order[idx + 1]}"]`
+                          )
+                          ?.focus();
+                      } else if (e.key === 'ArrowLeft' && idx > 0) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        document
+                          .querySelector<HTMLElement>(
+                            `[data-mylist-tab="${order[idx - 1]}"]`
+                          )
+                          ?.focus();
+                      }
+                    }}
                     onClick={() => setMyListFilter(tab.id)}
                     className={`min-h-[38px] rounded-xl border px-3.5 text-xs sm:text-sm font-semibold transition focus:border-white focus:bg-white focus:text-slate-950 focus:outline-none ${
                       active

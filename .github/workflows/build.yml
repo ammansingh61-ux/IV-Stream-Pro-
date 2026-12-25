@@ -233,7 +233,7 @@ jobs:
                           int wid = Math.max(p.getWidth(), getContext().getResources().getDisplayMetrics().widthPixels);
                           int h = port ? Math.round(wid * 9f / 16f) : ViewGroup.LayoutParams.MATCH_PARENT;
                           lastRequestedHeight = h;
-                          ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.width = ViewGroup.LayoutParams.MATCH_PARENT; lp.height = h; pv.setLayoutParams(lp); pv.requestLayout();
+          ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.width = ViewGroup.LayoutParams.MATCH_PARENT; lp.height = h; if (lp instanceof FrameLayout.LayoutParams) { int sbId = getContext().getResources().getIdentifier("status_bar_height", "dimen", "android"); ((FrameLayout.LayoutParams) lp).topMargin = port ? (sbId > 0 ? getContext().getResources().getDimensionPixelSize(sbId) : Math.round(28f * getContext().getResources().getDisplayMetrics().density)) : 0; } pv.setLayoutParams(lp); pv.requestLayout();
                       }
                       c.resolve();
                   });

@@ -306,6 +306,26 @@ useEffect(() => {
       void refreshDiagnosticStats();
     }
   }, [section, refreshDiagnosticStats]);
+    useEffect(() => {
+    if (prevSectionRef.current !== section) return;
+    const id = window.requestAnimationFrame(() => {
+      const root =
+        document.querySelector<HTMLElement>('[data-tv-zone="content"]') ||
+        document.querySelector<HTMLElement>('main');
+      if (!root) return;
+      const candidates = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [tabindex="0"]:not([disabled]), input:not([disabled]), select:not([disabled])'
+        )
+      );
+      const firstOption = candidates.find((el) => {
+        const label = (el.textContent || el.getAttribute('title') || '').trim();
+        return !/exit settings/i.test(label) && el.offsetParent !== null;
+      });
+      firstOption?.focus();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [section]);
   const handleCopyDiagnosticReport = async () => {
     const report = buildDiagnosticReport({
       platformLabel: isNative ? 'Native Android / Capacitor' : 'Web Browser',

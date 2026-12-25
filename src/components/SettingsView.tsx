@@ -307,29 +307,37 @@ useEffect(() => {
     }
   }, [section, refreshDiagnosticStats]);
     useEffect(() => {
-    if (prevSectionRef.current !== section) return;
-    const id = window.requestAnimationFrame(() => {
-      const root =
-        document.querySelector<HTMLElement>('[data-tv-zone="content"]') ||
-        document.querySelector<HTMLElement>('main');
-      if (!root) return;
-      const candidates = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [tabindex="0"]:not([disabled]), input:not([disabled]), select:not([disabled])'
-        )
-      );
-      const visible = candidates.filter((el) => {
-        const label = (el.textContent || el.getAttribute('title') || '').trim();
-        return !/exit settings/i.test(label) && el.offsetParent !== null;
-      });
-      const firstOption =
-        (section === 'overview'
-          ? visible.find((el) => /\bGeneral\b/i.test((el.textContent || '').trim()))
-          : undefined) || visible[0];
-      firstOption?.focus();
-    });
-    return () => window.cancelAnimationFrame(id);
-  }, [section]);
+      if (section !== 'overview' && prevSectionRef.current !== section) return;
+      const id = window.setTimeout(() => {
+        const root =
+          document.querySelector<HTMLElement>('[data-tv-zone="content"]') ||
+          document.querySelector<HTMLElement>('main');
+        if (!root) return;
+        const candidates = Array.from(
+          root.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [tabindex="0"]:not([disabled]), input:not([disabled]), select:not([disabled])'
+          )
+        );
+        const visible = candidates.filter((el) => {
+          const label = (
+            el.getAttribute('aria-label') ||
+            el.textContent ||
+            el.getAttribute('title') ||
+            ''
+          ).trim();
+          return (
+            !/^(exit|back)\b|exit settings|back to settings/i.test(label) &&
+            el.offsetParent !== null
+          );
+        });
+        const firstOption =
+          (section === 'overview'
+            ? visible.find((el) => /\bGeneral\b/i.test((el.textContent || '').trim()))
+            : undefined) || visible[0];
+        firstOption?.focus();
+      }, 60);
+      return () => window.clearTimeout(id);
+    }, [section]);
   const handleCopyDiagnosticReport = async () => {
     const report = buildDiagnosticReport({
       platformLabel: isNative ? 'Native Android / Capacitor' : 'Web Browser',

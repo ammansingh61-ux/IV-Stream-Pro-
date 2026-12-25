@@ -551,6 +551,16 @@ jobs:
         with:
           name: iMStream-APK
           path: android/iMStream.apk
+      - name: Build Signed AAB
+        run: |
+          cd android
+          ./gradlew bundleRelease
+          cp app/build/outputs/bundle/release/app-release.aab iMStream.aab
+      - name: Upload AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: iMStream-AAB
+          path: android/iMStream.aab
       - name: Publish Auto-Update Release
         uses: softprops/action-gh-release@v2
         with:

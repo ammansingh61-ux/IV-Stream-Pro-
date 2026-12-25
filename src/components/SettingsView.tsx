@@ -584,7 +584,7 @@ const filteredCategories = useMemo(() => {
       </div>
 
       {section === 'overview' && (
-          <div className="space-y-8 pt-10 scroll-mt-24">
+          <div className="space-y-8 pt-2 scroll-mt-24">
           {/* Account & License Card */}
           <section className="space-y-2.5">
             <h2 className="px-1 text-sm font-medium text-slate-400">

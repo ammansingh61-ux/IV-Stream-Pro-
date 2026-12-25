@@ -41,7 +41,7 @@ jobs:
         run: |
           printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream Pro","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
-          sed -i 's/minSdkVersion = 23/minSdkVersion = 24/g' android/variables.gradle     
+          sed -i 's/minSdkVersion = 23/minSdkVersion = 24/g; s/compileSdkVersion = 35/compileSdkVersion = 36/g; s/targetSdkVersion = 35/targetSdkVersion = 36/g' android/variables.gradle && sed -i 's/versionCode 1/versionCode 2/g' android/app/build.gradle
           npx capacitor-assets generate --android --iconBackgroundColor '#090606' --iconBackgroundColorDark '#090606' --splashBackgroundColor '#090606' --splashBackgroundColorDark '#090606' || true
           mkdir -p android/app/src/main/res/drawable-xhdpi && node -e "const s=require('sharp');(async()=>{const icon=await s('assets/icon-only.png').resize(160,160,{fit:'contain'}).toBuffer();await s({create:{width:320,height:180,channels:4,background:'#090606'}}).composite([{input:icon,gravity:'center'}]).png().toFile('android/app/src/main/res/drawable-xhdpi/tv_banner.png');})();"
           mkdir -p android/app/src/main/res/xml

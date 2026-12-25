@@ -212,6 +212,7 @@ jobs:
                       lastRequestedHeight = h;
                       if (pv == null) { pv = new PlayerView(getContext()); pv.setUseController(false); pv.setBackgroundColor(Color.BLACK); if (pv.getSubtitleView() != null) pv.getSubtitleView().setVisibility(View.VISIBLE); p.addView(pv, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP)); }
                       else { ViewGroup.LayoutParams lp = pv.getLayoutParams(); lp.height = h; pv.setLayoutParams(lp); pv.requestLayout(); }
+                      if (pv.getLayoutParams() instanceof FrameLayout.LayoutParams) { int sbId = getContext().getResources().getIdentifier("status_bar_height", "dimen", "android"); int sbH = port ? (sbId > 0 ? getContext().getResources().getDimensionPixelSize(sbId) : Math.round(28f * getContext().getResources().getDisplayMetrics().density)) : 0; ((FrameLayout.LayoutParams) pv.getLayoutParams()).topMargin = sbH; pv.requestLayout(); }
                       activePlayerView = pv; pv.setVisibility(View.VISIBLE); pv.setKeepScreenOn(true);
                       if (player == null) {
                           DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory().setUserAgent("VLC/3.0.18").setConnectTimeoutMs(5000).setReadTimeoutMs(8000).setAllowCrossProtocolRedirects(true);

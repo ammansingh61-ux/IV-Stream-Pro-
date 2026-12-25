@@ -8,6 +8,7 @@ import {
   Tv,
 } from 'lucide-react';
 import type { NavTab, PlaylistProfile } from '../types/iptv';
+import { getLicenseStatus } from '../services/licenseService';
 
 interface TvNavigationRailProps {
   activeTab: NavTab;
@@ -57,7 +58,7 @@ export function TvNavigationRail({
           />
           <div className="min-w-0">
             <p className="font-display text-lg font-bold tracking-tight text-white leading-none">
-              iM<span className="text-sky-400">Stream</span> Pro
+               iM<span className="text-sky-400">Stream</span>{getLicenseStatus()?.isProUnlocked ? ' Pro' : ''}
             </p>
             <p className="mt-1 truncate text-[11px] text-slate-400">
               {activePlaylist?.name || 'No Playlist'}

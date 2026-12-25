@@ -53,7 +53,7 @@ jobs:
           ms = open(p).read()
           ms = ms.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n    <uses-feature android:name=\"android.software.leanback\" android:required=\"false\" />\n    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />")
           ms = re.sub(r"android:screenOrientation=\"[^\"]*\"", "", ms)
-          ms = ms.replace("<application", "<application android:banner=\"@mipmap/ic_launcher\" android:resizeableActivity=\"true\"")
+            ms = ms.replace("<application", "<application android:banner=\"@drawable/tv_banner\" android:resizeableActivity=\"true\"")
           ms = ms.replace("android:name=\".MainActivity\"", "android:name=\".MainActivity\" android:resizeableActivity=\"true\" android:supportsPictureInPicture=\"true\"")
           ms = re.sub(r"android:configChanges=\"[^\"]*\"", "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode\"", ms, count=1)
           ms = ms.replace("<category android:name=\"android.intent.category.LAUNCHER\" />", "<category android:name=\"android.intent.category.LAUNCHER\" />\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />")

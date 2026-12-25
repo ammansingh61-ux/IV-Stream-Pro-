@@ -276,6 +276,28 @@ export default function App() {
   const [myListFilter, setMyListFilter] = useState<
     'all' | 'live' | 'movie' | 'series'
   >('all');
+    const prevMyListOpenRef = useRef(myListOpen);
+  const prevSettingsOpenRef = useRef(settingsOpen);
+  useEffect(() => {
+    if (prevMyListOpenRef.current && !myListOpen) {
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLElement>('[data-rail-action="my-list"]')
+          ?.focus();
+      });
+    }
+    prevMyListOpenRef.current = myListOpen;
+  }, [myListOpen]);
+  useEffect(() => {
+    if (prevSettingsOpenRef.current && !settingsOpen) {
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLElement>('[data-rail-action="settings"]')
+          ?.focus();
+      });
+    }
+    prevSettingsOpenRef.current = settingsOpen;
+  }, [settingsOpen]);
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSection>('overview');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');

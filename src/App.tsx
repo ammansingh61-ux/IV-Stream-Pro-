@@ -1881,6 +1881,10 @@ export default function App() {
       setSearchOpen(false);
       return;
     }
+        if (myListOpen) {
+      setMyListOpen(false);
+      return;
+        }
     if (detailItem !== null) {
       setDetailItem(null);
       return;

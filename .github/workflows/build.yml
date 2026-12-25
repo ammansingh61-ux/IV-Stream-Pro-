@@ -554,7 +554,11 @@ jobs:
       - name: Build Signed AAB
         run: |
           cd android
-          ./gradlew bundleRelease
+          ./gradlew bundleRelease \
+            -Pandroid.injected.signing.store.file="$PWD/app/imstream-release.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           cp app/build/outputs/bundle/release/app-release.aab iMStream.aab
       - name: Upload AAB
         uses: actions/upload-artifact@v4

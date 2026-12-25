@@ -555,6 +555,7 @@ const filteredCategories = useMemo(() => {
         backdrop-blur-md sm:-mx-6 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <button
+            key={section === 'overview' ? 'exit' : 'back'}
             type="button"
                   onClick={(e) => {
                     e.currentTarget.blur();

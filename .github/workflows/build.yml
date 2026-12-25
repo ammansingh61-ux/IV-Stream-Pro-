@@ -42,6 +42,7 @@ jobs:
           printf '{"appId":"com.imstream.mediaplayer","appName":"iMStream Pro","webDir":"dist","server":{"androidScheme":"http","cleartext":true,"allowNavigation":["ammansingh61-ux.github.io"]},"plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
           npx cap add android
           npx capacitor-assets generate --android --iconBackgroundColor '#090606' --iconBackgroundColorDark '#090606' --splashBackgroundColor '#090606' --splashBackgroundColorDark '#090606' || true
+          mkdir -p android/app/src/main/res/drawable-xhdpi && node -e "const s=require('sharp');(async()=>{const icon=await s('assets/icon-only.png').resize(160,160,{fit:'contain'}).toBuffer();await s({create:{width:320,height:180,channels:4,background:'#090606'}}).composite([{input:icon,gravity:'center'}]).png().toFile('android/app/src/main/res/drawable-xhdpi/tv_banner.png');})();"
           mkdir -p android/app/src/main/res/xml
           printf '<?xml version="1.0" encoding="utf-8"?><paths><external-files-path name="external_files" path="." /><cache-path name="cache" path="." /></paths>' > android/app/src/main/res/xml/provider_paths.xml
           python3 -c '

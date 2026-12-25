@@ -80,7 +80,7 @@ export function TvNavigationRail({
                 title={item.label}
                 className={`w-full min-h-[48px] flex items-center justify-start gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all focus:outline-none ${
                   active
-                    ? 'bg-sky-500/20 text-sky-300 border border-sky-400/50'
+                    ? 'bg-white/10 text-white border border-white/25'
                     : 'text-slate-300 hover:bg-white/8 hover:text-white'
                 } focus:bg-white focus:text-slate-950`}
               >

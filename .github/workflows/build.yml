@@ -34,7 +34,7 @@ jobs:
           if [ -n "$SRC" ]; then
           node -e "const fs=require('fs'),s=require('sharp');(async()=>{const m=await s('$SRC').metadata();const z=Math.min(m.width,m.height);const p=0;const buf=await s('$SRC').extract({left:p,top:p,width:z-p*2,height:z-p*2}).resize(1024,1024).png().toBuffer();fs.writeFileSync('assets/icon-only.png',buf);await s(buf).toFile('assets/icon-foreground.png');await s(buf).toFile('public/icon.png');await s({create:{width:1024,height:1024,channels:4,background:'#090606'}}).png().toFile('assets/icon-background.png');await s({create:{width:2732,height:2732,channels:4,background:'#090606'}}).composite([{input:await s(buf).resize(640,640).toBuffer(),gravity:'center'}]).png().toFile('assets/splash.png');await s('assets/splash.png').toFile('assets/splash-dark.png');})();"
           fi
-          VITE_APP_VERSION="1.0.$GITHUB_RUN_NUMBER" npm run build
+          VITE_AMAZON_BUILD=true VITE_APP_VERSION="1.0.$GITHUB_RUN_NUMBER" npm run build
           printf '{"sha":"%s","build":"%s","message":"Latest iMStream UI update","publishedAt":"%s"}' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json   
           (cd dist && zip -r ../bundle.zip .) && mv bundle.zip dist/bundle.zip
       - name: Add Android and Native ExoPlayer Bridge

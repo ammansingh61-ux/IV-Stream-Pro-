@@ -58,7 +58,7 @@ export function TvNavigationRail({
           />
           <div className="min-w-0">
             <p className="font-display text-lg font-bold tracking-tight text-white leading-none">
-               iM<span className="text-sky-400">Stream</span>{getLicenseStatus()?.isProUnlocked ? ' Pro' : ''}
+          iM<span className="text-sky-400">Stream</span>{getLicenseStatus()?.isProUnlocked ? <span className="ml-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300 align-middle">PRO</span> : null}
             </p>
             <p className="mt-1 truncate text-[11px] text-slate-400">
               {activePlaylist?.name || 'No Playlist'}

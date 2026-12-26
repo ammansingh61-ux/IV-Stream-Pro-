@@ -459,6 +459,16 @@ jobs:
           }
           EOF
           npx cap sync
+      - name: Add Amazon IAP package queries
+        run: |
+          python3 -c '
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          q = "<queries><package android:name=\"com.amazon.sdktestclient\" /><package android:name=\"com.amazon.venezia\" /></queries>"
+          if "com.amazon.sdktestclient" not in s:
+              s = s.replace("<application", q + "<application", 1)
+              open(p, "w").write(s)
+          '
       - name: Generate Fire TV 16:9 android:banner
         run: |
           node -e '

@@ -464,7 +464,7 @@ jobs:
           python3 -c '
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()
-          q = "<queries><package android:name=\"com.amazon.sdktestclient\" /><package android:name=\"com.amazon.venezia\" /></queries>"
+          q = "<queries><package android:name=\"com.amazon.sdktestclient\" /><package android:name=\"com.amazon.venezia\" /><intent><action android:name=\"*\" /></intent></queries>"
           if "com.amazon.sdktestclient" not in s:
               s = s.replace("<application", q + "<application", 1)
               open(p, "w").write(s)

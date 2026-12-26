@@ -46,7 +46,7 @@ export function TrialExpiredGate({
     licenseConfig.checkoutUrl
   )}`;
   const shortDisplayUrl = licenseConfig.checkoutUrl.replace(/^https?:\/\//i, '');
-
+  const isAmazonBuild = import.meta.env.VITE_AMAZON_BUILD === 'true';
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (allowDismiss) {
@@ -173,6 +173,7 @@ export function TrialExpiredGate({
         {/* Two-column TV & Mobile Layout: Left QR Scan for TV, Right Checkout Button + Key Activation */}
         <div className="grid grid-cols-1 md:grid-cols-5 gap-5 items-stretch">
           {/* QR Code Panel for Fire TV / Android TV */}
+          {!isAmazonBuild && (
           <div className="md:col-span-2 flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#0A0C12] p-4 text-center space-y-3">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-400">
               <QrCode className="h-3.5 w-3.5" />
@@ -194,6 +195,7 @@ export function TrialExpiredGate({
               </p>
             </div>
           </div>
+          )}
 
           {/* Purchase & License Activation Column */}
           <div className="md:col-span-3 flex flex-col justify-between gap-4">
@@ -218,6 +220,7 @@ export function TrialExpiredGate({
             </div>
 
             {/* Mobile / Tablet Browser Checkout Button */}
+            {!isAmazonBuild && (
             <button
               ref={checkoutBtnRef}
               type="button"
@@ -227,6 +230,7 @@ export function TrialExpiredGate({
               <ExternalLink className="h-4 w-4" />
               <span>Open Checkout in Browser</span>
             </button>
+            )}
             <div className="space-y-2">
               <button
                 type="button"

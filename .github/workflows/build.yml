@@ -469,7 +469,7 @@ jobs:
               s = s.replace("<application", q + "<application", 1)
               open(p, "w").write(s)
           '
-          cp public/AppstoreAuthenticationKey.pem android/app/src/main/assets/AppstoreAuthenticationKey.pem && sed -i 's/minifyEnabled/debuggable true\n            minifyEnabled/' android/app/build.gradle
+          cp public/AppstoreAuthenticationKey.pem android/app/src/main/assets/AppstoreAuthenticationKey.pem
       - name: Generate Fire TV 16:9 android:banner
         run: |
           node -e '

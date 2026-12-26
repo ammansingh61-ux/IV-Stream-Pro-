@@ -139,7 +139,7 @@ export function TrialExpiredGate({
             disabled={verifying}
             onClick={onDismiss}
             aria-label="Close license activation dialog"
-            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#171C28] text-slate-300 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
+            className="!absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#171C28] text-slate-300 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
           >
             <X className="h-5 w-5" />
           </button>

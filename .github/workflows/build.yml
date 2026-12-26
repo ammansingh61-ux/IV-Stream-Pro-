@@ -438,20 +438,24 @@ jobs:
               });
             }
 
-            @PluginMethod
-            public void purchaseEntitlement(PluginCall call) {
-              ensureAmazonIapListener();
-              String sku = call.getString("sku", PRO_SKU);
-              pendingPurchaseCall = call;
-              PurchasingService.purchase(sku);
-            }
+          @PluginMethod
+          public void purchaseEntitlement(PluginCall call) {
+           String sku = call.getString("sku", PRO_SKU);
+            getActivity().runOnUiThread(() -> {
+           ensureAmazonIapListener();
+            pendingPurchaseCall = call;
+            PurchasingService.purchase(sku);
+              });
+             }
 
-            @PluginMethod
-            public void restorePurchases(PluginCall call) {
-              ensureAmazonIapListener();
-              pendingRestoreCall = call;
-              PurchasingService.getPurchaseUpdates(true);
-            }
+          @PluginMethod
+          public void restorePurchases(PluginCall call) {
+          getActivity().runOnUiThread(() -> {
+            ensureAmazonIapListener();
+            pendingRestoreCall = call;
+            PurchasingService.getPurchaseUpdates(true);
+              });
+             }
           }
           EOF
           npx cap sync
